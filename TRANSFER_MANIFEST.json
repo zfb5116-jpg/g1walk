@@ -1,0 +1,20 @@
+{
+  "format": "g1-mid360s-v42-from-scratch-transfer",
+  "created_utc": "2026-12-18T06:29:58.460921+00:00",
+  "project_root": "g1_stair_closeeye",
+  "file_count": 350,
+  "uncompressed_bytes": 314179765,
+  "training_mode": "from_scratch",
+  "task": "Unitree-G1-Velocity-Flat-MID360S-V42",
+  "entrypoint": "scripts/g1/train_v42_from_scratch.sh",
+  "iterations": 5000,
+  "parallel_envs": 2048,
+  "contains_old_walking_policy": false,
+  "contact_debounce": {
+    "on_force_n": 15.0,
+    "off_force_n": 5.0,
+    "on_time_s": 0.04,
+    "off_time_s": 0.04
+  },
+  "instructions": "README_V42_FROM_SCRATCH.md"
+}
