@@ -1125,6 +1125,12 @@ def _apply_stair_rewards(cfg) -> None:
             "world_frame": False,
         }
     )
+    # Reward the fraction of the forward command achieved, capped at one.
+    cfg.rewards.forward_progress = RewTerm(
+        func=g1_mdp.forward_progress,
+        weight=4.0,
+        params={"command_name": "base_velocity", "command_threshold": 0.05},
+    )
     # Lateral command is zero. The term is the world-frame side speed, so a
     # turned robot walking along the stairs is not punished, but drift off the
     # flight is. Linear past 5 cm/s: a 0.1 m/s drift costs 2.5/s, and the cap
