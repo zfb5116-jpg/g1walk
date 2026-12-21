@@ -1,0 +1,107 @@
+[
+  {
+    "path": "README.md",
+    "bytes": 4341,
+    "sha256": "effdf5032cce589ca33bfc0faede7c728176c54df483cf966125d3f269574ec7"
+  },
+  {
+    "path": "assets/g1_29dof_torsobase_simplified.urdf",
+    "bytes": 32991,
+    "sha256": "b25f61293db260f8b936b456578f5fff76152d28b368f5bcb343dca1d9d6a203"
+  },
+  {
+    "path": "manifest.json",
+    "bytes": 77986,
+    "sha256": "a4fb700eba2ce7b472b579a166a2444d9fbc197c69615c6dfe403baeec5a9a1c"
+  },
+  {
+    "path": "runtime/__init__.py",
+    "bytes": 55,
+    "sha256": "1d603407acf6c16b4625d532f42c823a42ca84017fa291bbc4c1607b5ed59078"
+  },
+  {
+    "path": "runtime/foot_kinematics.py",
+    "bytes": 9949,
+    "sha256": "c2c51f7bf39e038bbf336485f9cbfca5ae4e3f9df772e0089b2a97ac808657b2"
+  },
+  {
+    "path": "runtime/policy_runtime.py",
+    "bytes": 10733,
+    "sha256": "a379b08f03f22fc62bef03169a81f5cd7b440b25fac5a12651e815ac6ca35fe9"
+  },
+  {
+    "path": "runtime/run_unitree_g1.py",
+    "bytes": 11992,
+    "sha256": "400fc9382a8a75532045ad10b03817f1324c548773a0d4ab4ab2a854cf934538"
+  },
+  {
+    "path": "runtime/unitree_g1.py",
+    "bytes": 5687,
+    "sha256": "4d316e8b3da65233893001adca3d79e240f7a47815ff0addf1e566d038618e9a"
+  },
+  {
+    "path": "runtime/vendor/g1_task/__init__.py",
+    "bytes": 67,
+    "sha256": "e6f950db70a5cebe1dd77fe7ca6dd171d93d614bbe46bc908a2c136098c2996e"
+  },
+  {
+    "path": "runtime/vendor/g1_task/networks/__init__.py",
+    "bytes": 107,
+    "sha256": "464961f7637565824157d21375455080bf32f2adbbf0e283e5961547fee2149b"
+  },
+  {
+    "path": "runtime/vendor/g1_task/networks/lidar_terrain_reconstructor.py",
+    "bytes": 55225,
+    "sha256": "45a9ee3d8a741a45d3cd0db458706ff6317d344173e61d6f7ee81bbc0e47e012"
+  },
+  {
+    "path": "runtime/vendor/g1_task/networks/terrain_reconstructor.py",
+    "bytes": 8586,
+    "sha256": "dc8649271da703ce8b869257a4d3da6b3f34be6bf99446da67963c42213de224"
+  },
+  {
+    "path": "runtime/vendor/g1_task/perception/__init__.py",
+    "bytes": 178,
+    "sha256": "4c83e5f302894e6669389dc0477617efe9a5aadcfcd96713cec80ddc33b4a5b2"
+  },
+  {
+    "path": "runtime/vendor/g1_task/perception/lidar_reconstructor.py",
+    "bytes": 10291,
+    "sha256": "0a3452589fa55eca51407da18d4606126e5c412500e2b48c7e22899aee55634a"
+  },
+  {
+    "path": "runtime/vendor/g1_task/perception/mid360.py",
+    "bytes": 7213,
+    "sha256": "6264ef431e4b8d866fae2105d382d8c1337de5234f3e4d2aaca12b542ff45a83"
+  },
+  {
+    "path": "runtime/vendor/g1_task/perception/profiles.py",
+    "bytes": 4921,
+    "sha256": "139ee1ef5140ba9eb72696686f4b4581fec20187582a04db0918f13e9ae69532"
+  },
+  {
+    "path": "runtime/vendor/g1_task/perception/underfoot.py",
+    "bytes": 7666,
+    "sha256": "980e956355409553ddee5b6b0466322e233d76687606687064fcf2be025725a0"
+  },
+  {
+    "path": "runtime/verify_bundle.py",
+    "bytes": 3782,
+    "sha256": "c121be9fabd26c676a6359a86a20634836c2550725c3d0057b8d67238b72e3c8"
+  },
+  {
+    "path": "weights/actor_normalized.ts.pt",
+    "bytes": 4334008,
+    "sha256": "8abb219b2023f1f3114213de96abf509e4cbd09a57aba9d412806acb5aa6c3f7"
+  },
+  {
+    "path": "weights/policy_bundle.pt",
+    "bytes": 47381,
+    "sha256": "06d0ee5cf936dd95307c3727cb33d55e75a3a47e62de5790ab4fd73235c90053"
+  },
+  {
+    "path": "weights/visual_reconstructor.pt",
+    "bytes": 3727519,
+    "sha256": "10d325568ba6f4bf5e7005c827dcd05f4b3a06a13bf57b0f26313a7accf5d8f9"
+  }
+]

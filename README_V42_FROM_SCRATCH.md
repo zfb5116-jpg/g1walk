@@ -211,3 +211,8 @@ python scripts/deploy/export_g1_mid360s.py \
 
 该导出包含Actor、经验归一化、MID-360S重建网络及部署manifest，不需要Critic和仿真真值。
 
+
+
+## 9. 最新训练快照
+
+当前已将 checkpoint 12900 和导出的部署包提交到本仓库，详见 `POLICY_12900.md`。
