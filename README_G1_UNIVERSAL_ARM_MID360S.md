@@ -25,26 +25,32 @@
 - **Critic（878D）与 `FootTerrainCost` 奖励**：仅在仿真训练期读取 `height_scanner` 真值高程栅格，提供精确的摆动离地间隙与支撑面几何监督，部署时完全剥离。
 - **Sim-to-Real 域随机化**：保留地面摩擦 `(0.4, 1.2)`、PD/电机强度 `(0.9, 1.1)`、周期推力扰动 `(±0.25 m/s)`、观测噪声与 `DelayedPDActuator` 延迟。
 
-## 3. 已注册任务
+## 3. 已注册任务（与 H2 一致的两阶段训练路线）
 
-- `Unitree-G1-Velocity-Universal-Arm-MID360S`：主训练任务（MID-360S 视觉重建 + 通用步态/摆臂奖励 + 全向速度课程）
-- `Unitree-G1-Velocity-Universal-Arm-MID360S-Play`：无噪声评估/回放配置（全速度范围、上肢全开）
-- `Unitree-G1-Velocity-Universal-Arm`：真值高程图对照基线任务
+- **Stage 1**：`Unitree-G1-Velocity-Balanced-Flat-MID360S`（及其 `-Play`）
+  - 保留 `FootTimingWindow`（`feet_air_time` / `feet_contact_time`）正向步态引导 + 全向速度/转向/站立课程 + MID-360S 联合视觉重建，用于从零快速建立稳定的正常抬腿行走步态。
+- **Stage 2**：`Unitree-G1-Velocity-Universal-Arm-MID360S`（及其 `-Play`）
+  - 从 Stage 1 已学会行走的检查点续训，切换为 `StepCost` + `FootTerrainCost` + `ArmSwingCenter`（去除事件正奖励、用几何代价和自然摆臂收敛出高泛化步态）。
+- 对照基线：`Unitree-G1-Velocity-Universal-Arm`（真值高程图）
 
-## 4. 训练、评估与真机导出
+## 4. 两阶段训练、评估与真机导出
 
-### 启动联合训练（从零开始）
+### Stage 1：Balanced-Flat + MID-360S 从零建立行走步态
 
 ```bash
 export PYTHON_BIN=/opt/conda/envs/isaaclab/bin/python
-NUM_ENVS=2048 MAX_ITERATIONS=10000 RUN_NAME=g1_universal_arm_mid360s \
-  bash scripts/g1/train_universal_arm_mid360s.sh
+NUM_ENVS=2048 MAX_ITERATIONS=5000 RUN_NAME=g1_stage1_balanced_flat_mid360s \
+  bash scripts/g1/train_balanced_flat_mid360s.sh
 ```
 
-从已有检查点续训（保持上肢动作打开）：
+### Stage 2：切入 Universal-Arm + MID-360S 续训（1000～3000 轮）
+
+Stage 1 达到高存活、正常抬脚与满速课程后，传入其检查点启动 Stage 2（默认保持上肢动作全开与完整速度区间）：
 
 ```bash
-G1_UPPER_BODY_OPEN=1 RESUME_CHECKPOINT=logs/rsl_rl/g1_mid360s_universal_arm/<run>/model_5000.pt \
+export PYTHON_BIN=/opt/conda/envs/isaaclab/bin/python
+RESUME_CHECKPOINT=logs/rsl_rl/g1_mid360s_universal_arm/<stage1_run>/model_4000.pt \
+NUM_ENVS=2048 MAX_ITERATIONS=2000 RUN_NAME=g1_stage2_universal_arm_mid360s \
   bash scripts/g1/train_universal_arm_mid360s.sh
 ```
 

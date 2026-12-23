@@ -23,7 +23,7 @@ from .assets import (
 )
 from .mdp import balanced_rewards as balanced
 from .mdp.curriculums import ang_vel_cmd_levels, lin_vel_cmd_levels
-from .robot_env_cfg import RobotStairsEnvCfg
+from .robot_env_cfg import RobotStairsEnvCfg, _enable_mid360_lidar_reconstruction
 
 
 @configclass
@@ -49,6 +49,13 @@ class RobotBalancedFlatEnvCfg(RobotStairsEnvCfg):
         cmd.limit_ranges.lin_vel_y = (-0.25, 0.25)
         cmd.limit_ranges.ang_vel_z = (-0.8, 0.8)
         cmd.limit_ranges.heading = (-math.pi, math.pi)
+        # When resuming Stage 2 from a converged Stage 1 checkpoint, optionally
+        # preserve the full omnidirectional command box immediately.
+        if os.environ.get("G1_START_FULL_CMD") == "1":
+            cmd.ranges.lin_vel_x = cmd.limit_ranges.lin_vel_x
+            cmd.ranges.lin_vel_y = cmd.limit_ranges.lin_vel_y
+            cmd.ranges.ang_vel_z = cmd.limit_ranges.ang_vel_z
+            cmd.ranges.heading = cmd.limit_ranges.heading
 
         pose = dict(self.events.reset_base.params["pose_range"])
         pose["yaw"] = (-math.pi, math.pi)
@@ -275,3 +282,36 @@ class RobotBalancedFlatEnvCfg(RobotStairsEnvCfg):
                 "threshold": 1.0,
             },
         )
+
+
+@configclass
+class RobotBalancedFlatMid360SEnvCfg(RobotBalancedFlatEnvCfg):
+    """Stage 1: Balanced-Flat walking with live MID-360S visual reconstruction.
+
+    Matches H2's two-stage pipeline: learn clean omnidirectional walking and
+    swing/stance timing first with ``FootTimingWindow`` bonuses, then resume
+    into ``Unitree-G1-Velocity-Universal-Arm-MID360S`` (Stage 2) to switch to
+    ``StepCost`` + ``FootTerrainCost`` + ``ArmSwingCenter``.
+    """
+
+    def __post_init__(self):
+        super().__post_init__()
+        self.observations.policy.enable_corruption = True
+        _enable_mid360_lidar_reconstruction(self, profile_name="mid360s")
+
+
+@configclass
+class RobotBalancedFlatMid360SPlayEnvCfg(RobotBalancedFlatMid360SEnvCfg):
+    """Evaluation / playback config for Stage 1 Balanced-Flat MID-360S policy."""
+
+    def __post_init__(self):
+        super().__post_init__()
+        self.scene.num_envs = 32
+        self.commands.base_velocity.ranges = self.commands.base_velocity.limit_ranges
+        self.commands.base_velocity.debug_vis = False
+        self.curriculum.lin_vel_cmd_levels = None
+        self.curriculum.ang_vel_cmd_levels = None
+        self.curriculum.upper_body_action.params["open_after_steps"] = -1
+        self.curriculum.upper_body_action.params["full_after_steps"] = 0
+        self.observations.policy.enable_corruption = False
+        self.events.push_robot = None
