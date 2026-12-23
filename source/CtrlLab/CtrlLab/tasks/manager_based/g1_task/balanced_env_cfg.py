@@ -162,6 +162,7 @@ class RobotBalancedFlatEnvCfg(RobotStairsEnvCfg):
                 "alpha": 0.2,
             },
         )
+        self.rewards.base_linear_velocity.weight = -4.0
         self.rewards.base_angular_velocity.weight = -0.5
 
         # Action smoothness, energy, and real per-joint G1 hardware torque limits.
@@ -237,7 +238,7 @@ class RobotBalancedFlatEnvCfg(RobotStairsEnvCfg):
         )
         self.rewards.feet_single_stance = RewardTermCfg(
             func=balanced.single_support_relaxed,
-            weight=1.0,
+            weight=2.5,
             params=timing,
         )
         self.rewards.feet_distance_y = RewardTermCfg(

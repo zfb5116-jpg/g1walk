@@ -259,9 +259,10 @@ def single_support_relaxed(env, command_name, sensor_cfg: SceneEntityCfg):
     air = data.current_air_time[:, sensor_cfg.body_ids]
     stance = data.current_contact_time[:, sensor_cfg.body_ids]
     single = (stance > 0).sum(dim=1) == 1
-    # Small support bonus; a prolonged held leg is explicitly penalized.
+    # Meaningful single-support bonus for light G1 so alternating walking beats
+    # two-footed hopping; a prolonged held leg is still explicitly penalized.
     age = torch.where(stance > 0, stance, air).min(dim=1).values
-    bonus = 0.2 * (age / 0.1).clamp(0, 1)
+    bonus = 1.0 * (age / 0.08).clamp(0, 1)
     excess = (
         (air.max(dim=1).values - 0.85).clamp_min(0)
         + (stance.max(dim=1).values - 1.15).clamp_min(0)
