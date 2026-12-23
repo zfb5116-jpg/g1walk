@@ -83,3 +83,18 @@ class G1Mid360SPPORunnerCfg(G1StairsPPORunnerCfg):
     """G1 policy using the higher-resolution fine-tuned MID-360S profile."""
 
     experiment_name = "g1_mid360s_reconstruction"
+
+
+@configclass
+class G1UniversalArmPPORunnerCfg(G1StairsPPORunnerCfg):
+    """G1 Universal-Arm baseline using ground-truth height scanner."""
+
+    experiment_name = "g1_universal_arm_flat"
+
+
+@configclass
+class G1Mid360SUniversalArmPPORunnerCfg(G1Mid360SPPORunnerCfg):
+    """Deployment-ready G1 Universal-Arm policy with MID-360S visual perception."""
+
+    experiment_name = "g1_mid360s_universal_arm"
+

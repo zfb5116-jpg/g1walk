@@ -1,0 +1,131 @@
+"""Unitree G1 universal foot-motion + natural arm-swing objectives with MID-360S vision.
+
+Ported from H2 ``universal_env_cfg.py`` and completed with the real-robot
+MID-360S visual terrain reconstruction pipeline so trained policies export
+directly via ``scripts/deploy/export_g1_mid360s.py``.
+"""
+from __future__ import annotations
+
+from isaaclab.managers import RewardTermCfg, SceneEntityCfg
+from isaaclab.utils import configclass
+
+from .assets import G1_FOOT_BODY_NAMES
+from .balanced_env_cfg import RobotBalancedFlatEnvCfg
+from .mdp import universal_rewards as universal
+from .robot_env_cfg import _enable_mid360_lidar_reconstruction
+
+
+@configclass
+class RobotUniversalEnvCfg(RobotBalancedFlatEnvCfg):
+    """Cost-driven G1 foot motion: StepCost + FootTerrainCost without gait templates."""
+
+    def __post_init__(self):
+        super().__post_init__()
+        # Inherit the balanced policy interface, omnidirectional command curriculum,
+        # and torso/arm priors. No terrain labels or fixed stride templates.
+        r = self.rewards
+        sensor = SceneEntityCfg(
+            "contact_forces", body_names=G1_FOOT_BODY_NAMES, preserve_order=True
+        )
+        feet = SceneEntityCfg("robot", body_names=G1_FOOT_BODY_NAMES, preserve_order=True)
+        r.step_cost = RewardTermCfg(
+            func=universal.StepCost,
+            weight=-1.0,
+            params=dict(
+                sensor_cfg=sensor,
+                command_name="base_velocity",
+                step_cost=0.035,
+                timing_cost=0.025,
+                air_window=r.feet_air_time.params["bounds"],
+                contact_window=r.feet_contact_time.params["bounds"],
+            ),
+        )
+        # Retain the wide timing windows inside StepCost, remove the two event bonuses.
+        r.feet_air_time = None
+        r.feet_contact_time = None
+        # Local geometric sole support replaces the world-horizontal sole prior.
+        r.feet_ground_parallel = None
+        r.foot_terrain_cost = RewardTermCfg(
+            func=universal.FootTerrainCost,
+            weight=-1.0,
+            params=dict(
+                asset_cfg=feet,
+                sensor_cfg=sensor,
+                # Privileged simulator height grid for exact clearance/support supervision;
+                # in the MID-360S task the actor only sees the reconstructed heightmap.
+                terrain_cfg=SceneEntityCfg("height_scanner"),
+                command_name="base_velocity",
+                margin=0.04,
+                support_tol=0.015,
+                lookahead=0.04,
+                clearance_weight=1.2,
+                support_weight=0.6,
+            ),
+        )
+        r.joint_hip_pitch_deviation.weight = -0.15
+
+
+@configclass
+class RobotUniversalArmEnvCfg(RobotUniversalEnvCfg):
+    """Preserve the universal gait and allow transient arm swing in either direction."""
+
+    def __post_init__(self):
+        super().__post_init__()
+        # G1 hand links are ``left_rubber_hand`` / ``right_rubber_hand``.
+        # Default standing FK places each hand ~+0.024 m ahead of shoulder_pitch_link,
+        # centered comfortably inside [-0.04, +0.08] m.
+        arms = SceneEntityCfg(
+            "robot",
+            preserve_order=True,
+            body_names=[
+                "torso_link",
+                "left_shoulder_pitch_link",
+                "right_shoulder_pitch_link",
+                "left_rubber_hand",
+                "right_rubber_hand",
+            ],
+        )
+        self.rewards.arm_swing_center = RewardTermCfg(
+            func=universal.ArmSwingCenter,
+            weight=-16.0,
+            params=dict(
+                asset_cfg=arms,
+                command_name="base_velocity",
+                tau=0.5,
+                lower=-0.04,
+                upper=0.08,
+            ),
+        )
+
+
+@configclass
+class RobotUniversalArmMid360SEnvCfg(RobotUniversalArmEnvCfg):
+    """Deployment-ready G1 Universal-Arm policy with MID-360S visual reconstruction.
+
+    - Actor heightmap input: live 32x448 MID-360S ``LidarTerrainReconstructor``
+      (supports joint vision fine-tuning via ``G1_JOINT_VISION_TRAIN=1``).
+    - Critic heightmap & ``FootTerrainCost``: privileged simulator ``height_scanner``.
+    - Keeps real-robot domain randomization (friction, PD/strength, pushes, obs noise).
+    """
+
+    def __post_init__(self):
+        super().__post_init__()
+        self.observations.policy.enable_corruption = True
+        _enable_mid360_lidar_reconstruction(self, profile_name="mid360s")
+
+
+@configclass
+class RobotUniversalArmMid360SPlayEnvCfg(RobotUniversalArmMid360SEnvCfg):
+    """Evaluation / playback config for the G1 MID-360S Universal-Arm policy."""
+
+    def __post_init__(self):
+        super().__post_init__()
+        self.scene.num_envs = 32
+        self.commands.base_velocity.ranges = self.commands.base_velocity.limit_ranges
+        self.commands.base_velocity.debug_vis = False
+        self.curriculum.lin_vel_cmd_levels = None
+        self.curriculum.ang_vel_cmd_levels = None
+        self.curriculum.upper_body_action.params["open_after_steps"] = -1
+        self.curriculum.upper_body_action.params["full_after_steps"] = 0
+        self.observations.policy.enable_corruption = False
+        self.events.push_robot = None

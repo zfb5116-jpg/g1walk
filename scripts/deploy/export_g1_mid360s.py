@@ -77,9 +77,9 @@ G1_STANDING_JOINT_POS = {name: 0.0 for name in G1_JOINT_NAMES}
 for _side, _roll in (("left", 0.16), ("right", -0.16)):
     G1_STANDING_JOINT_POS.update(
         {
-            f"{_side}_hip_pitch_joint": -0.20,
-            f"{_side}_knee_joint": 0.42,
-            f"{_side}_ankle_pitch_joint": -0.22,
+            f"{_side}_hip_pitch_joint": -0.16,
+            f"{_side}_knee_joint": 0.32,
+            f"{_side}_ankle_pitch_joint": -0.16,
             f"{_side}_shoulder_pitch_joint": 0.35,
             f"{_side}_shoulder_roll_joint": _roll,
             f"{_side}_elbow_joint": 0.87,
@@ -342,6 +342,8 @@ def build_manifest(
     output_dir: Path,
     actor_metadata: dict,
     visual_metadata: dict,
+    motion_scope: str = "flat_ground_low_speed",
+    recommended_command_mps: tuple[float, float] = (0.2, 0.5),
 ) -> dict:
     profile = get_reconstructor_profile("mid360s")
     urdf_path = (
@@ -367,8 +369,8 @@ def build_manifest(
             "policy_rate_hz": 50.0,
             "policy_dt_s": 0.02,
             "pd_command_rate_hz": 200.0,
-            "recommended_command_mps": [0.2, 0.5],
-            "motion_scope": "flat_ground_low_speed",
+            "recommended_command_mps": [float(recommended_command_mps[0]), float(recommended_command_mps[1])],
+            "motion_scope": str(motion_scope),
         },
         "policy": {
             "observation_dim": ACTOR_OBS_DIM,
@@ -545,6 +547,14 @@ def main() -> None:
     parser.add_argument("--checkpoint", required=True, type=Path)
     parser.add_argument("--visual-checkpoint", type=Path, default=None)
     parser.add_argument("--output-dir", required=True, type=Path)
+    parser.add_argument("--motion-scope", type=str, default="flat_ground_low_speed")
+    parser.add_argument(
+        "--command-range",
+        type=float,
+        nargs=2,
+        default=(0.2, 0.5),
+        metavar=("MIN_VX", "MAX_VX"),
+    )
     args = parser.parse_args()
 
     output_dir = args.output_dir.resolve()
@@ -560,6 +570,8 @@ def main() -> None:
         output_dir,
         actor_metadata,
         visual_metadata,
+        motion_scope=args.motion_scope,
+        recommended_command_mps=tuple(args.command_range),
     )
     copy_runtime(output_dir)
 
