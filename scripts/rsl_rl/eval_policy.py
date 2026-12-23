@@ -24,6 +24,14 @@ parser.add_argument("--episode_length_s", type=float, default=30.0)
 parser.add_argument("--fail_on_termination", action="store_true")
 parser.add_argument("--upper_body_alpha", type=float, default=None)
 parser.add_argument("--follow_camera", action="store_true")
+parser.add_argument(
+    "--fixed_cmd",
+    type=float,
+    nargs=3,
+    default=None,
+    metavar=("VX", "VY", "YAW"),
+    help="Lock base_velocity command to a constant (vx, vy, yaw) and disable random heading/turning.",
+)
 parser.add_argument("--stats_json", type=Path, default=None)
 parser.add_argument("--headless", action="store_true")
 args, hydra_args = parser.parse_known_args()
@@ -74,6 +82,22 @@ def main(env_cfg, agent_cfg):
         ) * span
         # Evaluation must not inherit a resume-time curriculum step offset.
         os.environ["G1_UPPER_BODY_STEP_OFFSET"] = "0"
+    if args.fixed_cmd is not None:
+        vx, vy, yaw = [float(x) for x in args.fixed_cmd]
+        cmd_cfg = env_cfg.commands.base_velocity
+        cmd_cfg.heading_command = False
+        cmd_cfg.rel_standing_envs = 0.0
+        cmd_cfg.rel_heading_envs = 0.0
+        cmd_cfg.ranges.lin_vel_x = (vx, vx)
+        cmd_cfg.ranges.lin_vel_y = (vy, vy)
+        cmd_cfg.ranges.ang_vel_z = (yaw, yaw)
+        cmd_cfg.limit_ranges.lin_vel_x = (vx, vx)
+        cmd_cfg.limit_ranges.lin_vel_y = (vy, vy)
+        cmd_cfg.limit_ranges.ang_vel_z = (yaw, yaw)
+        if hasattr(env_cfg.events, "reset_base") and env_cfg.events.reset_base is not None:
+            pose = dict(env_cfg.events.reset_base.params.get("pose_range", {}))
+            pose["yaw"] = (0.0, 0.0)
+            env_cfg.events.reset_base.params["pose_range"] = pose
     env = gym.make(args.task, cfg=env_cfg, render_mode="rgb_array")
     video_env = gym.wrappers.RecordVideo(
         env,
