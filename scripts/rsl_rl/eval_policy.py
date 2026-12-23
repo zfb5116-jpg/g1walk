@@ -120,7 +120,7 @@ def main(env_cfg, agent_cfg):
     contact_ids = [sensor_names.index(name) for name in foot_names]
     try:
         step_params = raw_env.reward_manager.get_term_cfg("feet_step_length_tracking").params
-    except KeyError:
+    except (KeyError, ValueError):
         step_params = {}
     target_step_time = float(step_params.get("target_step_time", 0.45))
     min_target_step = float(step_params.get("min_step_length", 0.10))
