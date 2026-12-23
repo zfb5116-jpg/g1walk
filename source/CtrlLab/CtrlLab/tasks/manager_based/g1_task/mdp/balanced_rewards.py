@@ -223,8 +223,11 @@ class FootTimingWindow(ManagerTermBase):
         command_name,
         sensor_cfg: SceneEntityCfg,
         mode="air",
-        bounds=(0.05, 0.18, 0.55, 0.85),
-        peak=0.3,
+        bounds=(0.10, 0.22, 0.45, 0.70),
+        peak=1.0,
+        short_penalty=0.0,
+        require_other_stance=False,
+        log_min_time=0.04,
     ):
         sensor = env.scene.sensors[sensor_cfg.name]
         if mode == "air":
@@ -236,10 +239,29 @@ class FootTimingWindow(ManagerTermBase):
         else:
             raise ValueError(mode)
         gate = movement_gate(env.command_manager.get_command(command_name))
-        valid = event & (time > bounds[0]) & (gate[:, None] > 0)
+        # Always log steps above log_min_time (0.04s) so short-step shuffling
+        # remains visible in Gait/* telemetry even when bounds[0] > 0.05s.
+        valid = event & (time > log_min_time) & (gate[:, None] > 0)
         self.count += valid
         self.duration += time * valid
-        return peak * (window_score(time, *bounds) * event).sum(dim=1) * gate
+
+        if mode == "air" and require_other_stance:
+            other_stance = (
+                sensor.data.current_contact_time[:, sensor_cfg.body_ids].flip(dims=[1])
+                > 0.04
+            )
+            bonus_mask = event & other_stance
+        else:
+            bonus_mask = event
+
+        reward = peak * (window_score(time, *bounds) * bonus_mask).sum(dim=1)
+        if short_penalty > 0.0:
+            # Penalize deliberate micro-steps (0.025s < t < bounds[0]) while
+            # ignoring 1-frame (0.02s) contact sensor chatter.
+            short_mask = event & (time > 0.025) & (time < bounds[0])
+            short_frac = ((bounds[0] - time) / max(bounds[0], 1e-3)).clamp(0, 1)
+            reward = reward - short_penalty * (short_frac * short_mask).sum(dim=1)
+        return reward * gate
 
     def reset(self, env_ids=None):
         ids = slice(None) if env_ids is None else env_ids
@@ -254,20 +276,30 @@ class FootTimingWindow(ManagerTermBase):
         self.duration[ids] = 0
 
 
+def feet_both_air(env, sensor_cfg: SceneEntityCfg):
+    """Penalize flight phases where both feet leave the ground simultaneously."""
+    air = env.scene.sensors[sensor_cfg.name].data.current_air_time[:, sensor_cfg.body_ids]
+    return (air > 0.0).all(dim=1).float()
+
+
 def single_support_relaxed(env, command_name, sensor_cfg: SceneEntityCfg):
     data = env.scene.sensors[sensor_cfg.name].data
     air = data.current_air_time[:, sensor_cfg.body_ids]
     stance = data.current_contact_time[:, sensor_cfg.body_ids]
     single = (stance > 0).sum(dim=1) == 1
+    both_stance = (stance > 0).all(dim=1)
     # Meaningful single-support bonus for light G1 so alternating walking beats
-    # two-footed hopping; a prolonged held leg is still explicitly penalized.
+    # both two-footed hopping and prolonged double-support floor sliding.
     age = torch.where(stance > 0, stance, air).min(dim=1).values
-    bonus = 1.0 * (age / 0.08).clamp(0, 1)
+    bonus = 1.0 * (age / 0.06).clamp(0, 1)
     excess = (
-        (air.max(dim=1).values - 0.85).clamp_min(0)
-        + (stance.max(dim=1).values - 1.15).clamp_min(0)
+        (air.max(dim=1).values - 0.70).clamp_min(0)
+        + (stance.max(dim=1).values - 1.05).clamp_min(0)
     ).clamp_max(1)
-    return (bonus - excess) * single * movement_gate(
+    # Mildly penalize dragging both feet on the floor for >0.25s while moving;
+    # zero during standing (movement_gate==0) and normal <=0.25s weight transfer.
+    stall_double = 0.25 * ((stance.min(dim=1).values - 0.25) / 0.25).clamp(0, 1) * both_stance
+    return ((bonus - excess) * single - stall_double) * movement_gate(
         env.command_manager.get_command(command_name)
     )
 

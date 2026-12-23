@@ -220,20 +220,35 @@ class RobotBalancedFlatEnvCfg(RobotStairsEnvCfg):
             ),
         )
 
-        # Foot timing & stability (windows scaled for G1 leg length).
+        # Foot timing & stability (windows scaled for G1 leg length; explicitly
+        # blocks two-footed flight hopping and <0.10s high-cadence shuffling).
+        self.rewards.feet_both_air = RewardTermCfg(
+            func=balanced.feet_both_air,
+            weight=-5.0,
+            params={"sensor_cfg": sensor},
+        )
         self.rewards.feet_air_time = RewardTermCfg(
             func=balanced.FootTimingWindow,
-            weight=0.45,
-            params={**timing, "mode": "air", "bounds": (0.05, 0.18, 0.55, 0.85), "peak": 0.3},
+            weight=15.0,
+            params={
+                **timing,
+                "mode": "air",
+                "bounds": (0.10, 0.22, 0.45, 0.70),
+                "peak": 1.0,
+                "short_penalty": 0.35,
+                "require_other_stance": True,
+                "log_min_time": 0.04,
+            },
         )
         self.rewards.feet_contact_time = RewardTermCfg(
             func=balanced.FootTimingWindow,
-            weight=0.2,
+            weight=4.0,
             params={
                 **timing,
                 "mode": "contact",
-                "bounds": (0.05, 0.25, 0.75, 1.15),
-                "peak": 0.45,
+                "bounds": (0.10, 0.25, 0.65, 1.05),
+                "peak": 0.5,
+                "log_min_time": 0.04,
             },
         )
         self.rewards.feet_single_stance = RewardTermCfg(
