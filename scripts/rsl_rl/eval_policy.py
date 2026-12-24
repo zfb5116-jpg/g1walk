@@ -36,7 +36,16 @@ parser.add_argument(
     "--terrain_preset",
     type=str,
     default=None,
-    choices=["stairs_up", "stairs_down", "boxes", "random_rough", "slope_up", "slope_down"],
+    choices=[
+        "stairs_up",
+        "stairs_down",
+        "stairs_up_16cm",
+        "stairs_down_16cm",
+        "boxes",
+        "random_rough",
+        "slope_up",
+        "slope_down",
+    ],
     help="Override generator terrain with a single showcase terrain type.",
 )
 parser.add_argument("--stats_json", type=Path, default=None)
@@ -105,6 +114,20 @@ def main(env_cfg, agent_cfg):
             # Pyramid spawns on the center platform -> walks DOWN stairs/slope outward.
             "stairs_down": terrain_gen.MeshPyramidStairsTerrainCfg(
                 step_height_range=(0.10, 0.10),
+                step_width=0.30,
+                platform_width=2.4,
+                border_width=1.0,
+                holes=False,
+            ),
+            "stairs_up_16cm": terrain_gen.MeshInvertedPyramidStairsTerrainCfg(
+                step_height_range=(0.16, 0.16),
+                step_width=0.30,
+                platform_width=2.4,
+                border_width=1.0,
+                holes=False,
+            ),
+            "stairs_down_16cm": terrain_gen.MeshPyramidStairsTerrainCfg(
+                step_height_range=(0.16, 0.16),
                 step_width=0.30,
                 platform_width=2.4,
                 border_width=1.0,
