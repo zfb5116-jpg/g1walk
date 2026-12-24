@@ -32,6 +32,13 @@ parser.add_argument(
     metavar=("VX", "VY", "YAW"),
     help="Lock base_velocity command to a constant (vx, vy, yaw) and disable random heading/turning.",
 )
+parser.add_argument(
+    "--terrain_preset",
+    type=str,
+    default=None,
+    choices=["stairs_up", "stairs_down", "boxes", "random_rough", "slope_up", "slope_down"],
+    help="Override generator terrain with a single showcase terrain type.",
+)
 parser.add_argument("--stats_json", type=Path, default=None)
 parser.add_argument("--headless", action="store_true")
 args, hydra_args = parser.parse_known_args()
@@ -82,6 +89,63 @@ def main(env_cfg, agent_cfg):
         ) * span
         # Evaluation must not inherit a resume-time curriculum step offset.
         os.environ["G1_UPPER_BODY_STEP_OFFSET"] = "0"
+    if args.terrain_preset is not None:
+        import isaaclab.terrains as terrain_gen
+        from isaaclab.terrains import TerrainGeneratorCfg
+
+        preset_map = {
+            # Inverted pyramid spawns in the center valley -> walks UP stairs/slope outward.
+            "stairs_up": terrain_gen.MeshInvertedPyramidStairsTerrainCfg(
+                step_height_range=(0.10, 0.10),
+                step_width=0.30,
+                platform_width=2.4,
+                border_width=1.0,
+                holes=False,
+            ),
+            # Pyramid spawns on the center platform -> walks DOWN stairs/slope outward.
+            "stairs_down": terrain_gen.MeshPyramidStairsTerrainCfg(
+                step_height_range=(0.10, 0.10),
+                step_width=0.30,
+                platform_width=2.4,
+                border_width=1.0,
+                holes=False,
+            ),
+            "boxes": terrain_gen.MeshRandomGridTerrainCfg(
+                grid_width=0.45,
+                grid_height_range=(0.06, 0.06),
+                platform_width=1.5,
+            ),
+            "random_rough": terrain_gen.HfRandomUniformTerrainCfg(
+                noise_range=(0.01, 0.06),
+                noise_step=0.01,
+                border_width=0.25,
+            ),
+            "slope_up": terrain_gen.HfInvertedPyramidSlopedTerrainCfg(
+                slope_range=(0.25, 0.25),
+                platform_width=1.8,
+                border_width=0.25,
+            ),
+            "slope_down": terrain_gen.HfPyramidSlopedTerrainCfg(
+                slope_range=(0.25, 0.25),
+                platform_width=1.8,
+                border_width=0.25,
+            ),
+        }
+        env_cfg.scene.terrain.terrain_type = "generator"
+        env_cfg.scene.terrain.max_init_terrain_level = 0
+        env_cfg.scene.terrain.terrain_generator = TerrainGeneratorCfg(
+            size=(12.0, 12.0),
+            border_width=10.0,
+            num_rows=1,
+            num_cols=1,
+            horizontal_scale=0.1,
+            vertical_scale=0.005,
+            slope_threshold=0.75,
+            use_cache=False,
+            curriculum=False,
+            sub_terrains={args.terrain_preset: preset_map[args.terrain_preset]},
+        )
+        env_cfg.scene.robot.init_state.pos = (0.0, 0.0, 0.90)
     if args.fixed_cmd is not None:
         vx, vy, yaw = [float(x) for x in args.fixed_cmd]
         cmd_cfg = env_cfg.commands.base_velocity
