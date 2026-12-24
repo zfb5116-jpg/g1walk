@@ -122,6 +122,26 @@ gym.register(
     },
 )
 
+gym.register(
+    id="Unitree-G1-Velocity-Universal-Arm-Rough-MID360S",
+    entry_point=f"{__name__}.robot_env:RobotEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.universal_env_cfg:RobotUniversalArmRoughMid360SEnvCfg",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:G1Mid360SUniversalArmPPORunnerCfg",
+    },
+)
+
+gym.register(
+    id="Unitree-G1-Velocity-Universal-Arm-Rough-MID360S-Play",
+    entry_point=f"{__name__}.robot_env:RobotEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.universal_env_cfg:RobotUniversalArmRoughMid360SPlayEnvCfg",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:G1Mid360SUniversalArmPPORunnerCfg",
+    },
+)
+
 
 gym.register(
     id="Unitree-G1-Velocity-Stairs-CloseEye",

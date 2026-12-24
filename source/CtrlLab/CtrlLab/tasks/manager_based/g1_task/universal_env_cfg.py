@@ -6,12 +6,16 @@ directly via ``scripts/deploy/export_g1_mid360s.py``.
 """
 from __future__ import annotations
 
-from isaaclab.managers import RewardTermCfg, SceneEntityCfg
+import math
+
+from isaaclab.managers import CurriculumTermCfg, RewardTermCfg, SceneEntityCfg
 from isaaclab.utils import configclass
 
 from .assets import G1_FOOT_BODY_NAMES
 from .balanced_env_cfg import RobotBalancedFlatEnvCfg
+from .config.terrain_cfg import G1_BISHE_ROUGH_TERRAINS_CFG
 from .mdp import universal_rewards as universal
+from .mdp.curriculums import terrain_levels_lifetime
 from .robot_env_cfg import _enable_mid360_lidar_reconstruction
 
 
@@ -123,6 +127,45 @@ class RobotUniversalArmMid360SPlayEnvCfg(RobotUniversalArmMid360SEnvCfg):
         self.scene.num_envs = 32
         self.commands.base_velocity.ranges = self.commands.base_velocity.limit_ranges
         self.commands.base_velocity.debug_vis = False
+        self.curriculum.lin_vel_cmd_levels = None
+        self.curriculum.ang_vel_cmd_levels = None
+        self.curriculum.upper_body_action.params["open_after_steps"] = -1
+        self.curriculum.upper_body_action.params["full_after_steps"] = 0
+        self.observations.policy.enable_corruption = False
+        self.events.push_robot = None
+
+
+@configclass
+class RobotUniversalArmRoughMid360SEnvCfg(RobotUniversalArmMid360SEnvCfg):
+    """Stage 3: 7-in-1 multi-terrain Universal-Arm policy with live MID-360S vision.
+
+    Resumes from the converged Stage 2 flat policy and expands across:
+    up/down pyramid stairs (1-16 cm), random grid boxes (2.5-10 cm),
+    random uniform rough ground (1-6 cm), up/down slopes (0-21.8 deg), and flat.
+    """
+
+    def __post_init__(self):
+        super().__post_init__()
+        self.scene.terrain.terrain_type = "generator"
+        self.scene.terrain.terrain_generator = G1_BISHE_ROUGH_TERRAINS_CFG
+        self.scene.terrain.max_init_terrain_level = 2
+        self.curriculum.terrain_levels = CurriculumTermCfg(func=terrain_levels_lifetime)
+        # Allow natural forward/backward torso pitch adaptation on steep slopes & stairs.
+        self.rewards.torso_pitch.params["backward"] = math.radians(6)
+        self.rewards.torso_pitch.params["forward"] = math.radians(12)
+
+
+@configclass
+class RobotUniversalArmRoughMid360SPlayEnvCfg(RobotUniversalArmRoughMid360SEnvCfg):
+    """Evaluation / playback config for the G1 7-in-1 multi-terrain MID-360S policy."""
+
+    def __post_init__(self):
+        super().__post_init__()
+        self.scene.num_envs = 32
+        self.scene.terrain.max_init_terrain_level = 5
+        self.commands.base_velocity.ranges = self.commands.base_velocity.limit_ranges
+        self.commands.base_velocity.debug_vis = False
+        self.curriculum.terrain_levels = None
         self.curriculum.lin_vel_cmd_levels = None
         self.curriculum.ang_vel_cmd_levels = None
         self.curriculum.upper_body_action.params["open_after_steps"] = -1
