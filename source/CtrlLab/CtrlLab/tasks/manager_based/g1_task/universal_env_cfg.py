@@ -149,6 +149,10 @@ class RobotUniversalArmRoughMid360SEnvCfg(RobotUniversalArmMid360SEnvCfg):
         self.scene.terrain.terrain_type = "generator"
         self.scene.terrain.terrain_generator = G1_BISHE_ROUGH_TERRAINS_CFG
         self.scene.terrain.max_init_terrain_level = 2
+        # Triangle-mesh terrains have zero thickness: G1 sole bottom is ~0.842 m
+        # below pelvis at default pose, so spawn at z=0.90 m (~5.8 cm clearance)
+        # so feet always drop cleanly onto the mesh instead of clipping underneath.
+        self.scene.robot.init_state.pos = (0.0, 0.0, 0.90)
         self.curriculum.terrain_levels = CurriculumTermCfg(func=terrain_levels_lifetime)
         # Allow natural forward/backward torso pitch adaptation on steep slopes & stairs.
         self.rewards.torso_pitch.params["backward"] = math.radians(6)
