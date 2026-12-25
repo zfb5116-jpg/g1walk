@@ -284,14 +284,44 @@ def main() -> None:
             torso_pos, torso_quat = runtime.foot_kinematics.torso_pose_world_from_pelvis(
                 root_pos, root_quat, joint_positions, runtime.joint_names
             )
-            # Training URDF is rooted at torso_link, so projected_gravity matches torso_quat.
+            # Training URDF is rooted at torso_link, so projected_gravity & base_ang_vel
+            # are expressed in torso_link frame.
             gravity_body = projected_gravity_body(torso_quat).to(runtime.device)
-            if step == 0 and float(gravity_body[2]) > -0.80:
-                raise RuntimeError(
-                    f"Refusing to activate policy: torso projected_gravity={gravity_body.tolist()} "
-                    "is not upright (gz must be < -0.80). Check /g1/odometry orientation frame."
-                )
+            if step == 0:
+                if float(gravity_body[2]) > -0.80:
+                    raise RuntimeError(
+                        f"Refusing to activate policy: torso projected_gravity={gravity_body.tolist()} "
+                        "is not upright (gz must be < -0.80). Check /g1/odometry orientation frame."
+                    )
+                g_pelvis_odom = projected_gravity_body(root_quat)
+                g_pelvis_imu = projected_gravity_body(state.quaternion_wxyz)
+                imu_odom_diff = float((g_pelvis_odom - g_pelvis_imu).abs().max())
+                if imu_odom_diff > 0.25:
+                    raise RuntimeError(
+                        f"Refusing to activate policy: /g1/odometry gravity {g_pelvis_odom.tolist()} "
+                        f"disagrees with G1 pelvis IMU gravity {g_pelvis_imu.tolist()} (max diff {imu_odom_diff:.3f}). "
+                        "Check that /g1/odometry is in pelvis gravity-aligned frame (not upside-down LiDAR frame)."
+                    )
             torso_rotation = quaternion_wxyz_to_matrix(torso_quat)
+            pelvis_rotation = quaternion_wxyz_to_matrix(root_quat)
+            # Transform pelvis IMU gyroscope into torso_link frame and account for waist angular rates.
+            # In training URDF (torso -> pitch_y -> roll_x -> yaw_z -> pelvis), omega_torso = R_tp @ omega_pelvis - w_rel.
+            r_torso_from_pelvis = torso_rotation.transpose(0, 1) @ pelvis_rotation
+            q_wp = float(state.joint_positions[14])
+            q_wr = float(state.joint_positions[13])
+            dq_wy = float(state.joint_velocities[12])
+            dq_wr = float(state.joint_velocities[13])
+            dq_wp = float(state.joint_velocities[14])
+            cy_p, sy_p = math.cos(q_wp), math.sin(q_wp)
+            cr_r, sr_r = math.cos(q_wr), math.sin(q_wr)
+            rot_y = torch.tensor([[cy_p, 0.0, sy_p], [0.0, 1.0, 0.0], [-sy_p, 0.0, cy_p]], dtype=torch.float64)
+            rot_x = torch.tensor([[1.0, 0.0, 0.0], [0.0, cr_r, -sr_r], [0.0, sr_r, cr_r]], dtype=torch.float64)
+            w_rel_torso = (
+                torch.tensor([0.0, dq_wp, 0.0], dtype=torch.float64)
+                + rot_y @ torch.tensor([dq_wr, 0.0, 0.0], dtype=torch.float64)
+                + (rot_y @ rot_x) @ torch.tensor([0.0, 0.0, dq_wy], dtype=torch.float64)
+            )
+            torso_ang_vel = (r_torso_from_pelvis @ state.gyroscope.double() - w_rel_torso).float()
             lidar_pos = torso_pos.double() + torso_rotation @ mount_translation
             result = runtime.step(
                 points_sensor=points,
@@ -300,7 +330,7 @@ def main() -> None:
                 root_pos_world=root_pos,
                 root_quat_world_wxyz=root_quat,
                 command=command,
-                base_ang_vel=state.gyroscope,
+                base_ang_vel=torso_ang_vel,
                 gravity_body=gravity_body,
                 linear_velocity_body=linear_velocity_body,
                 joint_positions=joint_positions,

@@ -75,6 +75,13 @@ class UnitreeG1IO:
         self._default_cmd = unitree_hg_msg_dds__LowCmd_
         self._crc = CRC()
         self.training_to_sdk = [int(index) for index in joint_mapping_training_to_sdk]
+        # Training URDF (g1_29dof_torsobase_simplified.urdf) is rooted at torso_link
+        # with waist joints reversed (torso -> waist_roll -> waist_yaw -> pelvis) while
+        # keeping positive axes, so waist_yaw/roll/pitch (training indices 12, 13, 14)
+        # have opposite sign to Unitree G1 hardware SDK2 (pelvis -> torso).
+        self.training_joint_signs = [
+            -1.0 if index in (12, 13, 14) else 1.0 for index in range(29)
+        ]
         self._lock = threading.Lock()
         self._state: G1LowState | None = None
 
@@ -91,9 +98,10 @@ class UnitreeG1IO:
         efforts = [0.0] * 29
         for training_index, sdk_index in enumerate(self.training_to_sdk):
             motor = motors[sdk_index]
-            positions[training_index] = float(motor.q)
-            velocities[training_index] = float(motor.dq)
-            efforts[training_index] = float(motor.tau_est)
+            sign = self.training_joint_signs[training_index]
+            positions[training_index] = sign * float(motor.q)
+            velocities[training_index] = sign * float(motor.dq)
+            efforts[training_index] = sign * float(motor.tau_est)
         imu = message.imu_state
         state = G1LowState(
             timestamp=time.monotonic(),
@@ -147,12 +155,13 @@ class UnitreeG1IO:
         motors = command.motor_cmd
         for training_index, sdk_index in enumerate(self.training_to_sdk):
             motor = motors[sdk_index]
+            sign = self.training_joint_signs[training_index]
             motor.mode = 1
-            motor.q = float(target[training_index])
+            motor.q = sign * float(target[training_index])
             motor.dq = 0.0
             motor.kp = float(gains_p[training_index])
             motor.kd = float(gains_d[training_index])
-            motor.tau = float(feedforward[training_index])
+            motor.tau = sign * float(feedforward[training_index])
         command.crc = int(self._crc.Crc(command))
         self._publisher.Write(command)
 

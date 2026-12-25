@@ -265,28 +265,14 @@ class Mid360TerrainReconstructor:
                 hb_ny=self.model.hb_ny,
             )
 
-            # Fill tiny 1-cell ray-spacing / riser-shadow holes inside the geometric map
-            # via masked 3x3 neighbor averaging (only where >= 3 neighbors are valid),
-            # keeping sharp step edges untouched while leaving large unseen regions to
-            # kinematic underfoot support and neural completion.
+            # Combine directly observed 3D world-map cells with kinematic foot support
+            # under the feet, then diffuse across any remaining unseen blind-ring cells
+            # (e.g. cold start at t=0 on sparse real-robot 50 Hz Livox point clouds) so
+            # unseen pixels never hallucinate fake pits while every measured cell stays
+            # untouched and sharp.
             ny, nx = int(self.model.hb_ny), int(self.model.hb_nx)
-            g_map = geom_height.view(batch, 1, ny, nx)
-            g_val = geom_valid.view(batch, 1, ny, nx)
-            for _ in range(2):
-                w = g_val.float()
-                num = torch.nn.functional.avg_pool2d(
-                    torch.nn.functional.pad(g_map * w, (1, 1, 1, 1), mode="replicate"), 3, stride=1
-                )
-                cnt = torch.nn.functional.avg_pool2d(
-                    torch.nn.functional.pad(w, (1, 1, 1, 1), mode="replicate"), 3, stride=1
-                ) * 9.0
-                fill_hole = (~g_val) & (cnt >= 3.0)
-                g_map = torch.where(fill_hole, (num * 9.0) / cnt.clamp_min(1.0), g_map)
-                g_val = g_val | fill_hole
-            geom_height = g_map.view(batch, -1)
-            geom_valid = g_val.view(batch, -1)
-
-            fused = torch.where(geom_valid, geom_height, refined)
+            known_map = geom_height
+            known_mask = geom_valid
             if foot_xy_body is not None and foot_height_body is not None:
                 footprint, prediction = footprint_mask_and_prediction(
                     batch=batch,
@@ -301,6 +287,28 @@ class Mid360TerrainReconstructor:
                     radius=0.20,
                     device=self.device,
                 )
-                fused = torch.where(footprint & ~geom_valid, prediction, fused)
+                use_foot = footprint & ~known_mask
+                known_map = torch.where(use_foot, prediction, known_map)
+                known_mask = known_mask | use_foot
+
+            g_map = known_map.view(batch, 1, ny, nx)
+            g_val = known_mask.view(batch, 1, ny, nx)
+            for _ in range(12):
+                if bool(g_val.all()):
+                    break
+                w = g_val.float()
+                num = torch.nn.functional.avg_pool2d(
+                    torch.nn.functional.pad(g_map * w, (1, 1, 1, 1), mode="replicate"), 3, stride=1
+                )
+                den = torch.nn.functional.avg_pool2d(
+                    torch.nn.functional.pad(w, (1, 1, 1, 1), mode="replicate"), 3, stride=1
+                )
+                fill_hole = (~g_val) & (den > 1.0e-6)
+                g_map = torch.where(fill_hole, num / den.clamp_min(1.0e-6), g_map)
+                g_val = g_val | fill_hole
+            diffused_height = g_map.view(batch, -1)
+            diffused_valid = g_val.view(batch, -1)
+
+            fused = torch.where(diffused_valid, diffused_height, refined)
             self.model._last_hit = geom_valid.float().detach()
         return fused.clamp(-1.0, 1.0), hidden
