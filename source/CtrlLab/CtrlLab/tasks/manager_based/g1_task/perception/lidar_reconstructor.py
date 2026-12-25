@@ -7,7 +7,7 @@ from pathlib import Path
 import torch
 
 from ..networks import LidarTerrainReconstructor
-from ..networks.lidar_terrain_reconstructor import spherical_ray_dirs
+from ..networks.lidar_terrain_reconstructor import _quat_apply, spherical_ray_dirs
 from .mid360 import Mid360ProjectorConfig, points_to_range_image
 from .profiles import ReconstructorProfile, get_reconstructor_profile, rotate_ray_dirs_to_body
 from .underfoot import UnderfootHistoryMap, footprint_mask_and_prediction
@@ -183,68 +183,124 @@ class Mid360TerrainReconstructor:
         rng = rng.to(self.device, dtype=torch.float32)
         mask = mask.to(self.device, dtype=torch.float32)
         proprio = proprio.to(self.device, dtype=torch.float32)
+        lidar_pos_d = lidar_pos.to(self.device, dtype=torch.float32)
+        lidar_quat_d = lidar_quat.to(self.device, dtype=torch.float32)
+        root_pos_d = root_pos.to(self.device, dtype=torch.float32)
+        root_quat_d = root_quat.to(self.device, dtype=torch.float32)
+        origin_b_d = None if origin_b is None else origin_b.to(self.device, dtype=torch.float32)
+
         with torch.no_grad():
             if self.model.use_height_splat:
                 _, refined, hidden = self.model.forward_height_splat(
                     rng,
                     mask,
-                    lidar_pos.to(self.device),
-                    lidar_quat.to(self.device),
-                    root_pos.to(self.device),
-                    root_quat.to(self.device),
+                    lidar_pos_d,
+                    lidar_quat_d,
+                    root_pos_d,
+                    root_quat_d,
                     proprio,
                     hidden,
-                    None if origin_b is None else origin_b.to(self.device),
+                    origin_b_d,
                 )
-            else:
-                _, refined, hidden = self.model(rng, mask, proprio, hidden)
-            hit_mask = getattr(self.model, "_last_hit", None)
-            if not self.model.use_height_splat:
-                _, _, hit_mask, _ = self.model.splat_range_to_hb(
-                    rng,
-                    mask,
-                    lidar_pos.to(self.device),
-                    lidar_quat.to(self.device),
-                    root_pos.to(self.device),
-                    root_quat.to(self.device),
+                hit_mask = getattr(self.model, "_last_hit", None)
+                if hit_mask is not None and foot_xy_body is not None and foot_height_body is not None:
+                    history_height, history_valid = self.underfoot_history.query_height_scan(
+                        root_pos_d,
+                        root_quat_d,
+                        hb_x0=self.model.hb_x0,
+                        hb_y0=self.model.hb_y0,
+                        hb_nx=self.model.hb_nx,
+                        hb_ny=self.model.hb_ny,
+                    )
+                    footprint, prediction = footprint_mask_and_prediction(
+                        batch=refined.shape[0],
+                        hb_x0=self.model.hb_x0,
+                        hb_y0=self.model.hb_y0,
+                        hb_nx=self.model.hb_nx,
+                        hb_ny=self.model.hb_ny,
+                        resolution=self.model.hb_res,
+                        foot_xy_body=foot_xy_body,
+                        foot_height_body=foot_height_body,
+                        foot_contact_mask=foot_contact_mask,
+                        radius=0.20,
+                        device=self.device,
+                    )
+                    unseen = hit_mask <= 0.5
+                    fill = footprint & unseen
+                    refined = torch.where(fill & history_valid, history_height, refined)
+                    refined = torch.where(fill & ~history_valid, prediction, refined)
+                    self.underfoot_history.update(
+                        refined,
+                        hit_mask,
+                        root_pos_d,
+                        root_quat_d,
+                        hb_x0=self.model.hb_x0,
+                        hb_y0=self.model.hb_y0,
+                        hb_nx=self.model.hb_nx,
+                        hb_ny=self.model.hb_ny,
+                    )
+                return refined.clamp(-1.0, 1.0), hidden
+
+            # MID-360S path: match PPO joint-training single-step GRU mode (zero recurrent
+            # drift) for neural completion of unseen zones, and fuse directly with the
+            # rolling 3D world-frame geometric elevation map built from all valid LiDAR rays
+            # (0.1 ~ 3.0 m) so stair edges stay crisp even inside the head-mount blind cone.
+            self.model.reset_temporal_state()
+            _, refined, hidden = self.model(rng, mask, proprio, None)
+
+            batch, n_rays = rng.shape
+            dirs = self.model.ray_dirs.reshape(3, -1).transpose(0, 1).to(device=self.device, dtype=rng.dtype)
+            hit_s = dirs.unsqueeze(0) * rng.unsqueeze(-1)
+            start_w = lidar_pos_d if origin_b_d is None else lidar_pos_d + _quat_apply(lidar_quat_d, origin_b_d)
+            q = lidar_quat_d.unsqueeze(1).expand(-1, n_rays, -1).reshape(batch * n_rays, 4)
+            hit_w = start_w.unsqueeze(1) + _quat_apply(q, hit_s.reshape(batch * n_rays, 3)).view(batch, n_rays, 3)
+
+            self.underfoot_history.update_from_points_w(hit_w, mask > 0.5, root_pos_d)
+            geom_height, geom_valid = self.underfoot_history.query_height_scan(
+                root_pos_d,
+                root_quat_d,
+                hb_x0=self.model.hb_x0,
+                hb_y0=self.model.hb_y0,
+                hb_nx=self.model.hb_nx,
+                hb_ny=self.model.hb_ny,
+            )
+
+            # Fill tiny 1-cell ray-spacing / riser-shadow holes inside the geometric map
+            # via masked 3x3 neighbor averaging (only where >= 3 neighbors are valid),
+            # keeping sharp step edges untouched while leaving large unseen regions to
+            # kinematic underfoot support and neural completion.
+            ny, nx = int(self.model.hb_ny), int(self.model.hb_nx)
+            g_map = geom_height.view(batch, 1, ny, nx)
+            g_val = geom_valid.view(batch, 1, ny, nx)
+            for _ in range(2):
+                w = g_val.float()
+                num = torch.nn.functional.avg_pool2d(
+                    torch.nn.functional.pad(g_map * w, (1, 1, 1, 1), mode="replicate"), 3, stride=1
                 )
-                hit_mask = hit_mask.view(refined.shape[0], -1)
-        if hit_mask is not None and foot_xy_body is not None and foot_height_body is not None:
-            root_pos_device = root_pos.to(self.device)
-            root_quat_device = root_quat.to(self.device)
-            history_height, history_valid = self.underfoot_history.query_body_height(
-                root_pos_device,
-                root_quat_device,
-                hb_x0=self.model.hb_x0,
-                hb_y0=self.model.hb_y0,
-                hb_nx=self.model.hb_nx,
-                hb_ny=self.model.hb_ny,
-            )
-            footprint, prediction = footprint_mask_and_prediction(
-                batch=refined.shape[0],
-                hb_x0=self.model.hb_x0,
-                hb_y0=self.model.hb_y0,
-                hb_nx=self.model.hb_nx,
-                hb_ny=self.model.hb_ny,
-                resolution=self.model.hb_res,
-                foot_xy_body=foot_xy_body,
-                foot_height_body=foot_height_body,
-                foot_contact_mask=foot_contact_mask,
-                radius=0.20,
-                device=self.device,
-            )
-            unseen = hit_mask <= 0.5
-            fill = footprint & unseen
-            refined = torch.where(fill, history_height, refined)
-            refined = torch.where(fill & ~history_valid, prediction, refined)
-            self.underfoot_history.update(
-                refined,
-                hit_mask,
-                root_pos_device,
-                root_quat_device,
-                hb_x0=self.model.hb_x0,
-                hb_y0=self.model.hb_y0,
-                hb_nx=self.model.hb_nx,
-                hb_ny=self.model.hb_ny,
-            )
-        return refined, hidden
+                cnt = torch.nn.functional.avg_pool2d(
+                    torch.nn.functional.pad(w, (1, 1, 1, 1), mode="replicate"), 3, stride=1
+                ) * 9.0
+                fill_hole = (~g_val) & (cnt >= 3.0)
+                g_map = torch.where(fill_hole, (num * 9.0) / cnt.clamp_min(1.0), g_map)
+                g_val = g_val | fill_hole
+            geom_height = g_map.view(batch, -1)
+            geom_valid = g_val.view(batch, -1)
+
+            fused = torch.where(geom_valid, geom_height, refined)
+            if foot_xy_body is not None and foot_height_body is not None:
+                footprint, prediction = footprint_mask_and_prediction(
+                    batch=batch,
+                    hb_x0=self.model.hb_x0,
+                    hb_y0=self.model.hb_y0,
+                    hb_nx=self.model.hb_nx,
+                    hb_ny=self.model.hb_ny,
+                    resolution=self.model.hb_res,
+                    foot_xy_body=foot_xy_body,
+                    foot_height_body=foot_height_body,
+                    foot_contact_mask=foot_contact_mask,
+                    radius=0.20,
+                    device=self.device,
+                )
+                fused = torch.where(footprint & ~geom_valid, prediction, fused)
+            self.model._last_hit = geom_valid.float().detach()
+        return fused.clamp(-1.0, 1.0), hidden

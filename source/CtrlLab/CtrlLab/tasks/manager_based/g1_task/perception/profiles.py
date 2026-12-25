@@ -101,7 +101,7 @@ def g1_mid360s_profile(
         hb_ny=17,
         hb_nx=33,
         hb_res=0.05,
-        history_size_m=4.0,
+        history_size_m=6.4,
     )
 
 

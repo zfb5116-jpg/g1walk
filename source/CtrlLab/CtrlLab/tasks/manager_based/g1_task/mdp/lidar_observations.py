@@ -84,11 +84,14 @@ def reconstructed_mid360_height_scan(
     if cache_hit:
         rng, mask = ray_cache[3], ray_cache[4]
     else:
+        finite_hit = torch.isfinite(ray_hits).all(dim=-1)
         inside_range = (ray_range >= model.projector.min_range) & (ray_range <= model.projector.max_range)
-        mesh_ok = torch.isfinite(ray_hits).all(dim=-1) & (ray_hits[..., 2] > -2.0) & inside_range
+        mesh_ok = finite_hit & (ray_hits[..., 2] > -5.0) & inside_range
+        # Only fall back to the z=0 plane when no mesh was hit at all (never override
+        # out-of-range hits on negative-Z stairs/slopes with a phantom z=0 ceiling).
         dz = directions[..., 2]
         plane_t = torch.where(
-            dz < -1.0e-4,
+            (~finite_hit) & (dz < -1.0e-4),
             -starts[..., 2] / dz,
             torch.full_like(dz, float("inf")),
         )
@@ -97,7 +100,7 @@ def reconstructed_mid360_height_scan(
         hit_pos = torch.where(mesh_ok.unsqueeze(-1), ray_hits, plane_hits)
         valid = mesh_ok | plane_ok
         hit_range = torch.linalg.norm(hit_pos - starts, dim=-1)
-        valid &= torch.isfinite(hit_pos[..., 2]) & (hit_range <= model.projector.max_range)
+        valid &= torch.isfinite(hit_pos[..., 2]) & (hit_range >= model.projector.min_range) & (hit_range <= model.projector.max_range)
         rng = torch.where(valid, hit_range, torch.zeros_like(hit_range))
         mask = valid.to(dtype=rng.dtype)
         setattr(raw, "_g1_mid360_ray_cache", (step, terrain_types, root_position, rng, mask))
@@ -134,10 +137,23 @@ def reconstructed_mid360_height_scan(
 
     foot_ids = robot.find_bodies(G1_FOOT_BODY_NAMES, preserve_order=True)[0]
     n_feet = len(foot_ids)
-    root_quat = robot.data.root_quat_w
-    feet_relative_w = robot.data.body_pos_w[:, foot_ids] - robot.data.root_pos_w.unsqueeze(1)
+    # Match height_scanner (attached to pelvis) and real-robot policy_runtime.py
+    # (which uses pelvis world pose + pelvis-relative foot FK). Note that G1's
+    # simplified URDF roots the articulation at torso_link (~5.4 cm above pelvis).
+    pelvis_ids = getattr(raw, "_g1_pelvis_body_ids", None)
+    if pelvis_ids is None:
+        pelvis_ids = robot.find_bodies(["pelvis"], preserve_order=True)[0]
+        setattr(raw, "_g1_pelvis_body_ids", pelvis_ids)
+    if len(pelvis_ids) > 0:
+        pelvis_idx = int(pelvis_ids[0])
+        pelvis_pos_w = robot.data.body_pos_w[:, pelvis_idx]
+        pelvis_quat_w = robot.data.body_quat_w[:, pelvis_idx]
+    else:
+        pelvis_pos_w = robot.data.root_pos_w
+        pelvis_quat_w = robot.data.root_quat_w
+    feet_relative_w = robot.data.body_pos_w[:, foot_ids] - pelvis_pos_w.unsqueeze(1)
     foot_xy_body = quat_apply_inverse(
-        root_quat.unsqueeze(1).expand(-1, n_feet, -1).reshape(-1, 4),
+        pelvis_quat_w.unsqueeze(1).expand(-1, n_feet, -1).reshape(-1, 4),
         feet_relative_w.reshape(-1, 3),
     ).view(n_env, n_feet, 3)
     foot_height_body = foot_xy_body[..., 2] - float(G1_SOLE_OFFSET)
@@ -156,8 +172,8 @@ def reconstructed_mid360_height_scan(
         mask,
         lidar_pos=sensor_pos,
         lidar_quat=sensor_quat,
-        root_pos=robot.data.root_pos_w,
-        root_quat=robot.data.root_quat_w,
+        root_pos=pelvis_pos_w,
+        root_quat=pelvis_quat_w,
         proprio=proprio,
         hidden=hidden,
         origin_b=ray_start_local[:, 0, :],
@@ -184,8 +200,8 @@ def reconstructed_mid360_height_scan(
                 "proprio": proprio.detach(),
                 "lidar_pos": sensor_pos.detach(),
                 "lidar_quat": sensor_quat.detach(),
-                "root_pos": robot.data.root_pos_w.detach(),
-                "root_quat": robot.data.root_quat_w.detach(),
+                "root_pos": pelvis_pos_w.detach(),
+                "root_quat": pelvis_quat_w.detach(),
                 "origin_b": ray_start_local[:, 0, :].detach(),
                 "height_gt": height_gt.detach(),
             },

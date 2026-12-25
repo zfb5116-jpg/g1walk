@@ -15,6 +15,7 @@ from isaaclab.managers import (
 )
 from isaaclab.terrains import TerrainImporterCfg
 from isaaclab.utils import configclass
+from isaaclab.utils.noise import UniformNoiseCfg as Unoise
 
 from .assets import (
     G1_FOOT_BODY_NAMES,
@@ -1004,6 +1005,7 @@ def _enable_mid360_lidar_reconstruction(cfg, profile_name: str = "mid360") -> No
     cfg.scene.lidar.update_period = cfg.decimation * cfg.sim.dt
     cfg.observations.policy.height_scanner = ObsTerm(
         func=reconstructed_mid360_height_scan,
+        noise=Unoise(n_min=-0.02, n_max=0.02),
         clip=(-1.0, 1.0),
         scale=0.2,
         params={
