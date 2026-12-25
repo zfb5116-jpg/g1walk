@@ -76,6 +76,42 @@ def sole_offsets(device):
     return torch.tensor([foot_grid, foot_grid], device=device, dtype=torch.float32)
 
 
+def edge_ring_offsets(
+    device,
+    front_margin: float = 0.040,
+    back_margin: float = 0.035,
+    side_margin: float = 0.018,
+):
+    """Exterior foothold safety ring around the G1 sole box in ankle_roll frames.
+
+    G1 sole spans x in [-0.054, +0.126] m, y in [-0.027, +0.027] m at z = -0.039 m.
+    With defaults (front=4.0 cm, back=3.5 cm, side=1.8 cm), the total checked
+    footprint spans 25.5 cm x 9.0 cm — fitting cleanly centered inside a 30 cm
+    stair tread while penalizing toes jammed against the front riser, heels
+    hanging off the drop-off edge, or lateral edge stepping. On flat ground and
+    smooth slopes the foot-aligned ring stays coplanar with the surface (zero cost).
+    """
+    sole_z = -float(G1_SOLE_OFFSET)
+    x_front = 0.126 + float(front_margin)
+    x_back = -0.054 - float(back_margin)
+    y_side = 0.027 + float(side_margin)
+    ring = [
+        (x_front, -0.022, sole_z),
+        (x_front, 0.0, sole_z),
+        (x_front, 0.022, sole_z),
+        (x_back, -0.022, sole_z),
+        (x_back, 0.0, sole_z),
+        (x_back, 0.022, sole_z),
+        (-0.030, -y_side, sole_z),
+        (0.036, -y_side, sole_z),
+        (0.100, -y_side, sole_z),
+        (-0.030, y_side, sole_z),
+        (0.036, y_side, sole_z),
+        (0.100, y_side, sole_z),
+    ]
+    return torch.tensor([ring, ring], device=device, dtype=torch.float32)
+
+
 def sole_world(pos, quat, offsets):
     points = offsets.expand(pos.shape[0], -1, -1, -1)
     return pos.unsqueeze(2) + quat_apply(
@@ -94,8 +130,15 @@ def sample_grid(hits_z, xy, origin, resolution, nx, ny):
     return heights, inside
 
 
-def terrain_gaps(points, velocity, scanner, lookahead):
-    """Vertical clearance at each sample and one short sweep along foot velocity."""
+def terrain_gaps(
+    points,
+    velocity,
+    scanner,
+    lookahead,
+    lookahead_steps: int = 1,
+    max_lookahead_dist: float | None = None,
+):
+    """Vertical clearance at each sample and a swept lookahead along foot velocity."""
     cfg, data = scanner.cfg.pattern_cfg, scanner.data
     nx = round(cfg.size[0] / cfg.resolution) + 1
     ny = round(cfg.size[1] / cfg.resolution) + 1
@@ -107,11 +150,18 @@ def terrain_gaps(points, velocity, scanner, lookahead):
         raise ValueError("G1 foot costs require the yaw-aligned xy height grid")
     # Rotate only the queried points into scanner coordinates. Grid origin
     # includes the forward offset. Work scales with feet, not rays x feet.
-    delta = velocity[..., :2] * lookahead
-    delta = delta / (delta.norm(dim=-1, keepdim=True) / cfg.resolution).clamp_min(1)
-    ahead = points.clone()
-    ahead[..., :2] += delta.unsqueeze(2)
-    query = torch.cat((points, ahead), dim=2) - data.pos_w[:, None, None, :]
+    max_dist = cfg.resolution if max_lookahead_dist is None else float(max_lookahead_dist)
+    steps = 0 if (lookahead <= 0.0 or max_dist <= 0.0) else max(1, int(lookahead_steps))
+    slices = [points]
+    if steps > 0:
+        delta = velocity[..., :2] * lookahead
+        delta = delta / (delta.norm(dim=-1, keepdim=True) / max_dist).clamp_min(1)
+        for step_idx in range(1, steps + 1):
+            frac = float(step_idx) / float(steps)
+            ahead = points.clone()
+            ahead[..., :2] += (delta * frac).unsqueeze(2)
+            slices.append(ahead)
+    query = torch.cat(slices, dim=2) - data.pos_w[:, None, None, :]
     rotation = yaw_quat(data.quat_w)[:, None, None, :].expand(*query.shape[:-1], 4)
     xy = quat_apply_inverse(rotation, query)[..., :2]
     terrain, inside = sample_grid(
@@ -123,13 +173,29 @@ def terrain_gaps(points, velocity, scanner, lookahead):
         ny,
     )
     known = inside & torch.isfinite(terrain)
-    here, future = torch.where(known, terrain, -torch.inf).chunk(2, dim=2)
+    n_pts = points.shape[2]
+    terrain_known = torch.where(known, terrain, -torch.inf).view(
+        points.shape[0], points.shape[1], steps + 1, n_pts
+    )
+    here = terrain_known[:, :, 0, :]
+    swept_terrain = terrain_known.amax(dim=2)
     gap = points[..., 2] - here
-    swept = points[..., 2] - torch.maximum(here, future)
-    return gap, swept, inside.chunk(2, dim=2)[0]
+    swept = points[..., 2] - swept_terrain
+    inside_here = inside[:, :, :n_pts]
+    return gap, swept, inside_here
 
 
-def motion_cost(gap, swept, inside, air, stance, speed, margin, support_tol):
+def motion_cost(
+    gap,
+    swept,
+    inside,
+    air,
+    stance,
+    speed,
+    margin,
+    support_tol,
+    stance_delay: float = 0.06,
+):
     # Only the moving portion of a swing needs clearance. Ramp up after
     # lift-off and fade as the foot slows for landing. No extra credit above
     # the margin and no fixed world height or fixed swing period.
@@ -141,19 +207,20 @@ def motion_cost(gap, swept, inside, air, stance, speed, margin, support_tol):
     # overhanging an edge, a void or a narrow obstacle loses support.
     missing = ((gap.abs() - support_tol) / support_tol).clamp(0, 1)
     unsupported = (missing * inside).sum(dim=-1) / inside.sum(dim=-1).clamp_min(1)
-    return clearance, unsupported * (stance > 0.06)
+    return clearance, unsupported * (stance > stance_delay)
 
 
 class FootTerrainCost(ManagerTermBase):
-    """Evaluate swing and support with a shared grid lookup, per foot."""
+    """Evaluate swing clearance, sole support, and foothold edge safety per foot."""
 
     def __init__(self, cfg, env):
         super().__init__(cfg, env)
         self.offsets = sole_offsets(env.device)
+        self.edge_offsets = edge_ring_offsets(env.device)
         self.peak = torch.zeros(env.num_envs, 2, device=env.device)
         self.peaks = torch.zeros_like(self.peak)
         self.count = torch.zeros_like(self.peak)
-        self.totals = torch.zeros(env.num_envs, 3, device=env.device)
+        self.totals = torch.zeros(env.num_envs, 4, device=env.device)
 
     def __call__(
         self,
@@ -167,21 +234,61 @@ class FootTerrainCost(ManagerTermBase):
         lookahead,
         clearance_weight,
         support_weight,
+        lookahead_steps: int = 1,
+        max_lookahead_dist: float | None = None,
+        edge_weight: float = 0.0,
+        edge_tol: float = 0.030,
+        stance_delay: float = 0.06,
     ):
         robot = env.scene[asset_cfg.name].data
         contact = env.scene.sensors[sensor_cfg.name]
+        scanner = env.scene.sensors[terrain_cfg.name]
         ids = asset_cfg.body_ids
+        pos = robot.body_pos_w[:, ids]
+        quat = robot.body_quat_w[:, ids]
         velocity = robot.body_lin_vel_w[:, ids]
-        points = sole_world(robot.body_pos_w[:, ids], robot.body_quat_w[:, ids], self.offsets)
+        points = sole_world(pos, quat, self.offsets)
         gap, swept, inside = terrain_gaps(
-            points, velocity, env.scene.sensors[terrain_cfg.name], lookahead
+            points,
+            velocity,
+            scanner,
+            lookahead,
+            lookahead_steps=lookahead_steps,
+            max_lookahead_dist=max_lookahead_dist,
         )
         air = contact.data.current_air_time[:, sensor_cfg.body_ids]
         stance = contact.data.current_contact_time[:, sensor_cfg.body_ids]
         speed = velocity[..., :2].norm(dim=-1)
         clearance, unsupported = motion_cost(
-            gap, swept, inside, air, stance, speed, margin, support_tol
+            gap,
+            swept,
+            inside,
+            air,
+            stance,
+            speed,
+            margin,
+            support_tol,
+            stance_delay=stance_delay,
         )
+        if edge_weight > 0.0:
+            edge_points = sole_world(pos, quat, self.edge_offsets)
+            edge_gap, _, edge_inside = terrain_gaps(
+                edge_points,
+                velocity,
+                scanner,
+                0.0,
+                lookahead_steps=1,
+                max_lookahead_dist=0.0,
+            )
+            edge_missing = ((edge_gap.abs() - edge_tol) / edge_tol).clamp(0, 1)
+            edge_unsafe = (
+                (edge_missing * edge_inside).sum(dim=-1)
+                / edge_inside.sum(dim=-1).clamp_min(1)
+            ) * (stance > stance_delay)
+            edge = edge_unsafe.sum(1)
+        else:
+            edge = torch.zeros(env.num_envs, device=env.device, dtype=pos.dtype)
+
         gate = movement_gate(env.command_manager.get_command(command_name))
         shortfall = clearance.sum(1) * gate
         support = unsupported.sum(1)
@@ -203,7 +310,8 @@ class FootTerrainCost(ManagerTermBase):
         self.totals[:, 0] += 1
         self.totals[:, 1] += shortfall
         self.totals[:, 2] += support
-        return clearance_weight * shortfall + support_weight * support
+        self.totals[:, 3] += edge
+        return clearance_weight * shortfall + support_weight * support + edge_weight * edge
 
     def reset(self, env_ids=None):
         ids = slice(None) if env_ids is None else env_ids
@@ -212,9 +320,10 @@ class FootTerrainCost(ManagerTermBase):
         peaks = self.peaks[ids].sum(0)
         for i, side in enumerate(("left", "right")):
             log[f"Gait/peak_{side}_cm"] = 100 * peaks[i] / count[i].clamp_min(1)
-        samples, shortfall, support = self.totals[ids].sum(0)
+        samples, shortfall, support, edge = self.totals[ids].sum(0)
         log["Gait/clearance_cost"] = shortfall / samples.clamp_min(1)
         log["Gait/support_cost"] = support / samples.clamp_min(1)
+        log["Gait/edge_cost"] = edge / samples.clamp_min(1)
         for buffer in (self.peak, self.count, self.peaks, self.totals):
             buffer[ids] = 0
 

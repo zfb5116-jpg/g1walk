@@ -399,7 +399,7 @@ G1_BISHE_ROUGH_TERRAINS_CFG = TerrainGeneratorCfg(
     size=(8.0, 8.0),
     border_width=20.0,
     num_rows=10,  # 10 difficulty curriculum levels (Row 0 easiest -> Row 9 full 16cm/22deg)
-    num_cols=16,  # 3+3 stair cols (37.5%) + 2 cols each for boxes/rough/slope_up/slope_down/flat
+    num_cols=20,  # 6 up-stair (30%) + 4 down-stair (20%) + 2 each for boxes/rough/slope_up/slope_down/flat
     horizontal_scale=0.1,
     vertical_scale=0.005,
     slope_threshold=0.75,
@@ -407,7 +407,7 @@ G1_BISHE_ROUGH_TERRAINS_CFG = TerrainGeneratorCfg(
     curriculum=True,
     sub_terrains={
         "pyramid_stairs": terrain_gen.MeshPyramidStairsTerrainCfg(
-            proportion=3.0 / 16.0,
+            proportion=4.0 / 20.0,
             step_height_range=(0.01, 0.16),
             step_width=0.30,
             platform_width=3.0,
@@ -415,7 +415,7 @@ G1_BISHE_ROUGH_TERRAINS_CFG = TerrainGeneratorCfg(
             holes=False,
         ),
         "pyramid_stairs_inv": terrain_gen.MeshInvertedPyramidStairsTerrainCfg(
-            proportion=3.0 / 16.0,
+            proportion=6.0 / 20.0,
             step_height_range=(0.01, 0.16),
             step_width=0.30,
             platform_width=3.0,
@@ -423,31 +423,31 @@ G1_BISHE_ROUGH_TERRAINS_CFG = TerrainGeneratorCfg(
             holes=False,
         ),
         "boxes": terrain_gen.MeshRandomGridTerrainCfg(
-            proportion=2.0 / 16.0,
+            proportion=2.0 / 20.0,
             grid_width=0.45,
             grid_height_range=(0.025, 0.10),
             platform_width=2.0,
         ),
         "random_rough": terrain_gen.HfRandomUniformTerrainCfg(
-            proportion=2.0 / 16.0,
+            proportion=2.0 / 20.0,
             noise_range=(0.01, 0.06),
             noise_step=0.01,
             border_width=0.25,
         ),
         "hf_pyramid_slope": terrain_gen.HfPyramidSlopedTerrainCfg(
-            proportion=2.0 / 16.0,
+            proportion=2.0 / 20.0,
             slope_range=(0.0, 0.40),
             platform_width=2.0,
             border_width=0.25,
         ),
         "hf_pyramid_slope_inv": terrain_gen.HfInvertedPyramidSlopedTerrainCfg(
-            proportion=2.0 / 16.0,
+            proportion=2.0 / 20.0,
             slope_range=(0.0, 0.40),
             platform_width=2.0,
             border_width=0.25,
         ),
         "flat": terrain_gen.HfPyramidSlopedTerrainCfg(
-            proportion=2.0 / 16.0,
+            proportion=2.0 / 20.0,
             slope_range=(0.0, 0.0),
             platform_width=2.0,
             border_width=0.25,
