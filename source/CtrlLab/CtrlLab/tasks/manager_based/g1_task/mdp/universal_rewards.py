@@ -78,18 +78,20 @@ def sole_offsets(device):
 
 def edge_ring_offsets(
     device,
-    front_margin: float = 0.040,
-    back_margin: float = 0.035,
-    side_margin: float = 0.018,
+    front_margin: float = 0.050,
+    back_margin: float = 0.050,
+    side_margin: float = 0.025,
 ):
     """Exterior foothold safety ring around the G1 sole box in ankle_roll frames.
 
     G1 sole spans x in [-0.054, +0.126] m, y in [-0.027, +0.027] m at z = -0.039 m.
-    With defaults (front=4.0 cm, back=3.5 cm, side=1.8 cm), the total checked
-    footprint spans 25.5 cm x 9.0 cm — fitting cleanly centered inside a 30 cm
-    stair tread while penalizing toes jammed against the front riser, heels
-    hanging off the drop-off edge, or lateral edge stepping. On flat ground and
-    smooth slopes the foot-aligned ring stays coplanar with the surface (zero cost).
+    With defaults (front=5.0 cm, back=5.0 cm, side=2.5 cm, matching the 5 cm
+    height-scanner resolution so worst-case nearest-cell rounding cannot mask
+    edge proximity), the total checked footprint spans 28.0 cm x 10.4 cm —
+    fitting cleanly centered inside a 30 cm stair tread while immediately
+    penalizing toes within ~2.5 cm of a front riser or heels within ~2.5 cm of
+    a drop-off edge. On flat ground and smooth slopes the foot-aligned ring
+    stays coplanar with the surface (zero cost).
     """
     sole_z = -float(G1_SOLE_OFFSET)
     x_front = 0.126 + float(front_margin)
