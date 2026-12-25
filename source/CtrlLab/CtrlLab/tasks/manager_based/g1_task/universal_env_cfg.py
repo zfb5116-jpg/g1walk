@@ -7,6 +7,7 @@ directly via ``scripts/deploy/export_g1_mid360s.py``.
 from __future__ import annotations
 
 import math
+import os
 
 from isaaclab.managers import CurriculumTermCfg, RewardTermCfg, SceneEntityCfg
 from isaaclab.utils import configclass
@@ -149,11 +150,22 @@ class RobotUniversalArmRoughMid360SEnvCfg(RobotUniversalArmMid360SEnvCfg):
         super().__post_init__()
         self.scene.terrain.terrain_type = "generator"
         self.scene.terrain.terrain_generator = G1_BISHE_ROUGH_TERRAINS_CFG
-        self.scene.terrain.max_init_terrain_level = 7
+        self.scene.terrain.max_init_terrain_level = 9
         # Triangle-mesh terrains have zero thickness: G1 sole bottom is ~0.842 m
         # below pelvis at default pose, so spawn at z=0.90 m (~5.8 cm clearance)
         # so feet always drop cleanly onto the mesh instead of clipping underneath.
         self.scene.robot.init_state.pos = (0.0, 0.0, 0.90)
+        # Stage 3.7: realistic real-robot all-terrain command box (eliminates
+        # adversarial -1.0 m/s backward sprinting on 16 cm stairs while keeping
+        # full forward climbing, gentle backing, sidestep, and turning).
+        cmd = self.commands.base_velocity
+        cmd.limit_ranges.lin_vel_x = (-0.4, 0.9)
+        cmd.limit_ranges.lin_vel_y = (-0.15, 0.15)
+        cmd.limit_ranges.ang_vel_z = (-0.6, 0.6)
+        if os.environ.get("G1_START_FULL_CMD") == "1":
+            cmd.ranges.lin_vel_x = cmd.limit_ranges.lin_vel_x
+            cmd.ranges.lin_vel_y = cmd.limit_ranges.lin_vel_y
+            cmd.ranges.ang_vel_z = cmd.limit_ranges.ang_vel_z
         self.curriculum.terrain_levels = CurriculumTermCfg(
             func=terrain_levels_lifetime,
             params={
@@ -163,7 +175,7 @@ class RobotUniversalArmRoughMid360SEnvCfg(RobotUniversalArmMid360SEnvCfg):
                 "hold_max_level": True,
             },
         )
-        # Stage 3.6 anti-kick & foothold-safe 16 cm stair upgrades:
+        # Stage 3.6 + 3.7 anti-kick, anti-drop-off (防踩空), & smooth 16 cm stairs:
         # 1) Horizontal anti-kick force penalties against vertical stair risers.
         sensor = SceneEntityCfg(
             "contact_forces", body_names=G1_FOOT_BODY_NAMES, preserve_order=True
@@ -180,7 +192,7 @@ class RobotUniversalArmRoughMid360SEnvCfg(RobotUniversalArmMid360SEnvCfg):
         self.rewards.feet_stumble.weight = -3.5
         self.rewards.feet_stumble.params["horizontal_ratio"] = 2.0
         # 2) Multi-step swing lookahead (up to 16 cm ahead) + higher clearance
-        #    + immediate stance sole support + exterior edge-safety ring so feet
+        #    + strict full-sole support & exterior edge-safety ring so feet
         #    land centered inside 30 cm treads away from risers & drop-off edges.
         self.rewards.foot_terrain_cost.params.update(
             margin=0.07,
@@ -188,11 +200,24 @@ class RobotUniversalArmRoughMid360SEnvCfg(RobotUniversalArmMid360SEnvCfg):
             lookahead_steps=3,
             max_lookahead_dist=0.16,
             clearance_weight=2.0,
-            support_weight=2.0,
-            edge_weight=1.5,
+            support_weight=3.0,
+            edge_weight=2.5,
             edge_tol=0.030,
             stance_delay=0.0,
         )
+        # 3) Anti-drop-off (防踩空) & smooth controlled stair descent/ascent:
+        #    - Stronger feet_both_air forces trailing knee to lower body smoothly
+        #      until leading foot firmly contacts the lower tread.
+        #    - Stronger contact_momentum / contact_force eliminates hard step-down
+        #      slamming and produces soft, quiet real-robot foot placement.
+        #    - Mildly tighter action smoothness & torso angular-rate damping for
+        #      fluid, jitter-free stair traversal.
+        self.rewards.feet_both_air.weight = -10.0
+        self.rewards.contact_momentum.weight = -1.5e-3
+        self.rewards.feet_contact_force.weight = -1.0e-3
+        self.rewards.action_rate.weight = -0.025
+        self.rewards.action_rate2.weight = -0.035
+        self.rewards.base_angular_velocity.weight = -1.0
         # Allow natural forward/backward torso pitch adaptation on steep slopes & stairs.
         self.rewards.torso_pitch.params["backward"] = math.radians(6)
         self.rewards.torso_pitch.params["forward"] = math.radians(12)

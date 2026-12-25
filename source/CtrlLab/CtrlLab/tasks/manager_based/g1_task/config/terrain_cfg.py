@@ -398,8 +398,8 @@ FLAT_ROUGH_TERRAINS_CFG = TerrainGeneratorCfg(
 G1_BISHE_ROUGH_TERRAINS_CFG = TerrainGeneratorCfg(
     size=(8.0, 8.0),
     border_width=20.0,
-    num_rows=10,  # 10 difficulty curriculum levels (Row 0 easiest -> Row 9 full 16cm/22deg)
-    num_cols=20,  # 6 up-stair (30%) + 4 down-stair (20%) + 2 each for boxes/rough/slope_up/slope_down/flat
+    num_rows=10,  # 10 difficulty levels (stairs focused on 8-16 cm for 90%+ smooth mastery)
+    num_cols=20,  # 7 up-stair (35%) + 5 down-stair (25%) + 2 boxes + 2 rough + 1+1 slopes + 2 flat
     horizontal_scale=0.1,
     vertical_scale=0.005,
     slope_threshold=0.75,
@@ -407,16 +407,16 @@ G1_BISHE_ROUGH_TERRAINS_CFG = TerrainGeneratorCfg(
     curriculum=True,
     sub_terrains={
         "pyramid_stairs": terrain_gen.MeshPyramidStairsTerrainCfg(
-            proportion=4.0 / 20.0,
-            step_height_range=(0.01, 0.16),
+            proportion=5.0 / 20.0,
+            step_height_range=(0.08, 0.16),
             step_width=0.30,
             platform_width=3.0,
             border_width=1.0,
             holes=False,
         ),
         "pyramid_stairs_inv": terrain_gen.MeshInvertedPyramidStairsTerrainCfg(
-            proportion=6.0 / 20.0,
-            step_height_range=(0.01, 0.16),
+            proportion=7.0 / 20.0,
+            step_height_range=(0.08, 0.16),
             step_width=0.30,
             platform_width=3.0,
             border_width=1.0,
@@ -435,13 +435,13 @@ G1_BISHE_ROUGH_TERRAINS_CFG = TerrainGeneratorCfg(
             border_width=0.25,
         ),
         "hf_pyramid_slope": terrain_gen.HfPyramidSlopedTerrainCfg(
-            proportion=2.0 / 20.0,
+            proportion=1.0 / 20.0,
             slope_range=(0.0, 0.40),
             platform_width=2.0,
             border_width=0.25,
         ),
         "hf_pyramid_slope_inv": terrain_gen.HfInvertedPyramidSlopedTerrainCfg(
-            proportion=2.0 / 20.0,
+            proportion=1.0 / 20.0,
             slope_range=(0.0, 0.40),
             platform_width=2.0,
             border_width=0.25,
