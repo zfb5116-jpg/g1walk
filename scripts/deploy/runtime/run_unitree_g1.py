@@ -88,7 +88,7 @@ def main() -> None:
     parser.add_argument("--cloud-topic", default="/livox/lidar")
     parser.add_argument("--odometry-topic", default="/g1/odometry")
     parser.add_argument("--command-topic", default="/cmd_vel")
-    parser.add_argument("--vx", type=float, default=0.30)
+    parser.add_argument("--vx", type=float, default=0.0, help="Initial forward velocity command (m/s); default 0.0 for safe in-place stand.")
     parser.add_argument("--stand-seconds", type=float, default=3.0)
     parser.add_argument("--enable-actuation", action="store_true")
     parser.add_argument("--max-steps", type=int, default=0)
@@ -252,20 +252,26 @@ def main() -> None:
             if time.monotonic() - points_time > 0.20:
                 raise RuntimeError("MID-360S point cloud is stale (>200 ms)")
 
-            # Deployment scope is flat low-speed forward walking.
+            # Clamp velocity commands to safe real-robot envelope (default 0.0 standing).
             command = torch.stack(
                 (
-                    command[0].clamp(0.0, 0.5),
-                    torch.zeros_like(command[1]),
-                    torch.zeros_like(command[2]),
+                    command[0].clamp(-0.5, 0.8),
+                    command[1].clamp(-0.20, 0.20),
+                    command[2].clamp(-0.5, 0.5),
                 )
             )
             joint_positions = state.joint_positions.to(runtime.device)
             joint_velocities = state.joint_velocities.to(runtime.device)
-            gravity_body = projected_gravity_body(root_quat).to(runtime.device)
             torso_pos, torso_quat = runtime.foot_kinematics.torso_pose_world_from_pelvis(
                 root_pos, root_quat, joint_positions, runtime.joint_names
             )
+            # Training URDF is rooted at torso_link, so projected_gravity matches torso_quat.
+            gravity_body = projected_gravity_body(torso_quat).to(runtime.device)
+            if step == 0 and float(gravity_body[2]) > -0.80:
+                raise RuntimeError(
+                    f"Refusing to activate policy: torso projected_gravity={gravity_body.tolist()} "
+                    "is not upright (gz must be < -0.80). Check /g1/odometry orientation frame."
+                )
             torso_rotation = quaternion_wxyz_to_matrix(torso_quat)
             lidar_pos = torso_pos.double() + torso_rotation @ mount_translation
             result = runtime.step(

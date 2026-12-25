@@ -22,15 +22,19 @@ class G1LowState:
 
 
 def projected_gravity_body(quaternion_wxyz: torch.Tensor) -> torch.Tensor:
-    """Rotate world gravity ``[0, 0, -1]`` into the body frame."""
+    """Rotate world gravity ``[0, 0, -1]`` into the body frame.
+
+    Matches Isaac Lab ``quat_apply_inverse(q, [0, 0, -1]) = -R(q)^T[:, 2]``:
+    pitching forward (+Y rotation) yields positive ``g_x``; rolling right
+    (+X rotation) yields negative ``g_y``.
+    """
     w, x, y, z = quaternion_wxyz.reshape(4).float()
     norm = torch.sqrt(w * w + x * x + y * y + z * z).clamp_min(1.0e-8)
     w, x, y, z = w / norm, x / norm, y / norm, z / norm
-    # Inverse rotation matrix applied to (0, 0, -1), simplified.
     return torch.stack(
         (
-            2.0 * (x * z - w * y),
-            2.0 * (y * z + w * x),
+            2.0 * (w * y - x * z),
+            -2.0 * (y * z + w * x),
             -(1.0 - 2.0 * (x * x + y * y)),
         )
     )
