@@ -88,8 +88,10 @@ def main() -> None:
     parser.add_argument("--cloud-topic", default="/livox/lidar")
     parser.add_argument("--odometry-topic", default="/g1/odometry")
     parser.add_argument("--command-topic", default="/cmd_vel")
-    parser.add_argument("--vx", type=float, default=0.0, help="Initial forward velocity command (m/s); default 0.0 for safe in-place stand.")
+    parser.add_argument("--vx", type=float, default=0.15, help="Target forward velocity command (m/s) after the initial zero-velocity hold.")
     parser.add_argument("--stand-seconds", type=float, default=3.0)
+    parser.add_argument("--hold-zero-seconds", type=float, default=1.0, help="Seconds to hold vx=vy=yaw=0.0 after entering policy mode before commanding motion.")
+    parser.add_argument("--vel-ramp-seconds", type=float, default=0.5, help="Seconds to smoothly ramp velocity from 0 to target after the hold phase (0 for immediate step).")
     parser.add_argument("--enable-actuation", action="store_true")
     parser.add_argument("--max-steps", type=int, default=0)
     args = parser.parse_args()
@@ -230,13 +232,16 @@ def main() -> None:
             target_command["kd"] = kd
         time.sleep(0.02)
     runtime.reset()
+    loop_period = float(manifest["control"]["policy_dt_s"])
+    hold_steps = max(0, int(round(max(0.0, float(args.hold_zero_seconds)) / loop_period)))
+    ramp_steps = max(0, int(round(max(0.0, float(args.vel_ramp_seconds)) / loop_period)))
     print(
         f"[deploy] policy active: actuation={args.enable_actuation} "
-        f"device={runtime.device} scope={manifest['control']['motion_scope']}",
+        f"device={runtime.device} scope={manifest['control']['motion_scope']} "
+        f"hold_zero={args.hold_zero_seconds:.2f}s ramp={args.vel_ramp_seconds:.2f}s target_vx={args.vx:.2f}m/s",
         flush=True,
     )
 
-    loop_period = float(manifest["control"]["policy_dt_s"])
     next_time = time.monotonic()
     step = 0
     try:
@@ -252,7 +257,7 @@ def main() -> None:
             if time.monotonic() - points_time > 0.20:
                 raise RuntimeError("MID-360S point cloud is stale (>200 ms)")
 
-            # Clamp velocity commands to safe real-robot envelope (default 0.0 standing).
+            # Clamp velocity commands to safe real-robot envelope.
             command = torch.stack(
                 (
                     command[0].clamp(-0.5, 0.8),
@@ -260,6 +265,20 @@ def main() -> None:
                     command[2].clamp(-0.5, 0.5),
                 )
             )
+            # Hold zero velocity immediately after entering policy mode, then smoothly
+            # transition to the commanded velocity (default 0.15 m/s).
+            if step < hold_steps:
+                command = torch.zeros_like(command)
+            else:
+                if step == hold_steps and hold_steps > 0:
+                    print(
+                        f"[deploy] hold complete ({args.hold_zero_seconds:.2f}s), "
+                        f"entering commanded velocity vx={float(command[0]):.2f} m/s",
+                        flush=True,
+                    )
+                if ramp_steps > 0 and (step - hold_steps) < ramp_steps:
+                    scale = float(step - hold_steps + 1) / float(ramp_steps)
+                    command = command * scale
             joint_positions = state.joint_positions.to(runtime.device)
             joint_velocities = state.joint_velocities.to(runtime.device)
             torso_pos, torso_quat = runtime.foot_kinematics.torso_pose_world_from_pelvis(
