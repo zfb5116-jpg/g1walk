@@ -9,7 +9,8 @@ from __future__ import annotations
 import math
 import os
 
-from isaaclab.managers import CurriculumTermCfg, RewardTermCfg, SceneEntityCfg
+import isaaclab.envs.mdp as mdp
+from isaaclab.managers import CurriculumTermCfg, EventTermCfg, RewardTermCfg, SceneEntityCfg
 from isaaclab.utils import configclass
 
 from .assets import G1_FOOT_BODY_NAMES
@@ -175,8 +176,11 @@ class RobotUniversalArmRoughMid360SEnvCfg(RobotUniversalArmMid360SEnvCfg):
                 "hold_max_level": True,
             },
         )
-        # Stage 3.6 + 3.7 anti-kick, anti-drop-off (防踩空), & smooth 16 cm stairs:
-        # 1) Horizontal anti-kick force penalties against vertical stair risers.
+        # Stage 3.8 (Option 2 + Sim-to-Real Robustness):
+        # Revert Stage 3.7's over-damped smoothness weights back to Stage 3.6
+        # (model_8495.pt) agile defaults so 16 cm stair climbing never hesitates,
+        # keeping only a mild feet_both_air nudge (-5.0 -> -6.5) to trim descent
+        # drop-offs, plus strong sim-to-real domain randomization (no new rewards).
         sensor = SceneEntityCfg(
             "contact_forces", body_names=G1_FOOT_BODY_NAMES, preserve_order=True
         )
@@ -191,36 +195,48 @@ class RobotUniversalArmRoughMid360SEnvCfg(RobotUniversalArmMid360SEnvCfg):
         )
         self.rewards.feet_stumble.weight = -3.5
         self.rewards.feet_stumble.params["horizontal_ratio"] = 2.0
-        # 2) Multi-step swing lookahead (up to 16 cm ahead) + higher clearance
-        #    + strict full-sole support & exterior edge-safety ring so feet
-        #    land centered inside 30 cm treads away from risers & drop-off edges.
         self.rewards.foot_terrain_cost.params.update(
             margin=0.07,
             lookahead=0.12,
             lookahead_steps=3,
             max_lookahead_dist=0.16,
             clearance_weight=2.0,
-            support_weight=3.0,
-            edge_weight=2.5,
+            support_weight=2.0,
+            edge_weight=1.5,
             edge_tol=0.030,
             stance_delay=0.0,
         )
-        # 3) Anti-drop-off (防踩空) & smooth controlled stair descent/ascent:
-        #    - Stronger feet_both_air forces trailing knee to lower body smoothly
-        #      until leading foot firmly contacts the lower tread.
-        #    - Stronger contact_momentum / contact_force eliminates hard step-down
-        #      slamming and produces soft, quiet real-robot foot placement.
-        #    - Mildly tighter action smoothness & torso angular-rate damping for
-        #      fluid, jitter-free stair traversal.
-        self.rewards.feet_both_air.weight = -10.0
-        self.rewards.contact_momentum.weight = -1.5e-3
-        self.rewards.feet_contact_force.weight = -1.0e-3
-        self.rewards.action_rate.weight = -0.025
-        self.rewards.action_rate2.weight = -0.035
-        self.rewards.base_angular_velocity.weight = -1.0
+        self.rewards.feet_both_air.weight = -6.5
         # Allow natural forward/backward torso pitch adaptation on steep slopes & stairs.
         self.rewards.torso_pitch.params["backward"] = math.radians(6)
         self.rewards.torso_pitch.params["forward"] = math.radians(12)
+
+        # Sim-to-real robustness domain randomization (slippery treads, ±15%
+        # actuator/PD variance, -1..+3 kg torso payload, stronger/more frequent
+        # pushes, and slightly randomized initial stance).
+        self.events.physics_material.params["static_friction_range"] = (0.25, 1.25)
+        self.events.physics_material.params["dynamic_friction_range"] = (0.25, 1.25)
+        self.events.add_motor_pd_and_motor_strength.params.update(
+            stiffness_distribution_params=(0.85, 1.15),
+            damping_distribution_params=(0.85, 1.15),
+            motor_strength_distribution_params=(0.85, 1.15),
+        )
+        self.events.add_base_mass = EventTermCfg(
+            func=mdp.randomize_rigid_body_mass,
+            mode="startup",
+            params={
+                "asset_cfg": SceneEntityCfg("robot", body_names="torso_link"),
+                "mass_distribution_params": (-1.0, 3.0),
+                "operation": "add",
+            },
+        )
+        self.events.push_robot.interval_range_s = (6.0, 10.0)
+        self.events.push_robot.params["velocity_range"] = {
+            "x": (-0.40, 0.40),
+            "y": (-0.35, 0.35),
+            "z": (-0.05, 0.05),
+        }
+        self.events.reset_robot_joints.params["position_range"] = (0.90, 1.10)
 
 
 @configclass

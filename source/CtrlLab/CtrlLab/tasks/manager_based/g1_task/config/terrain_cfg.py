@@ -398,8 +398,8 @@ FLAT_ROUGH_TERRAINS_CFG = TerrainGeneratorCfg(
 G1_BISHE_ROUGH_TERRAINS_CFG = TerrainGeneratorCfg(
     size=(8.0, 8.0),
     border_width=20.0,
-    num_rows=10,  # 10 difficulty levels (stairs focused on 8-16 cm for 90%+ smooth mastery)
-    num_cols=20,  # 7 up-stair (35%) + 5 down-stair (25%) + 2 boxes + 2 rough + 1+1 slopes + 2 flat
+    num_rows=10,  # 10 difficulty levels (stairs focused on 8-16 cm with varied tread widths for robustness)
+    num_cols=20,  # 7 up-stair (35%: 29/30/32cm treads) + 5 down-stair (25%: 29/30cm) + 8 other terrains (40%)
     horizontal_scale=0.1,
     vertical_scale=0.005,
     slope_threshold=0.75,
@@ -407,17 +407,41 @@ G1_BISHE_ROUGH_TERRAINS_CFG = TerrainGeneratorCfg(
     curriculum=True,
     sub_terrains={
         "pyramid_stairs": terrain_gen.MeshPyramidStairsTerrainCfg(
-            proportion=5.0 / 20.0,
+            proportion=3.0 / 20.0,
             step_height_range=(0.08, 0.16),
             step_width=0.30,
             platform_width=3.0,
             border_width=1.0,
             holes=False,
         ),
+        "pyramid_stairs_varied": terrain_gen.MeshPyramidStairsTerrainCfg(
+            proportion=2.0 / 20.0,
+            step_height_range=(0.08, 0.16),
+            step_width=0.29,
+            platform_width=3.0,
+            border_width=1.0,
+            holes=False,
+        ),
         "pyramid_stairs_inv": terrain_gen.MeshInvertedPyramidStairsTerrainCfg(
-            proportion=7.0 / 20.0,
+            proportion=4.0 / 20.0,
             step_height_range=(0.08, 0.16),
             step_width=0.30,
+            platform_width=3.0,
+            border_width=1.0,
+            holes=False,
+        ),
+        "pyramid_stairs_inv_narrow": terrain_gen.MeshInvertedPyramidStairsTerrainCfg(
+            proportion=2.0 / 20.0,
+            step_height_range=(0.08, 0.16),
+            step_width=0.29,
+            platform_width=3.0,
+            border_width=1.0,
+            holes=False,
+        ),
+        "pyramid_stairs_inv_wide": terrain_gen.MeshInvertedPyramidStairsTerrainCfg(
+            proportion=1.0 / 20.0,
+            step_height_range=(0.08, 0.16),
+            step_width=0.32,
             platform_width=3.0,
             border_width=1.0,
             holes=False,
