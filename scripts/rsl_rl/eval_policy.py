@@ -45,8 +45,15 @@ parser.add_argument(
         "random_rough",
         "slope_up",
         "slope_down",
+        "rat_guard",
     ],
     help="Override generator terrain with a single showcase terrain type.",
+)
+parser.add_argument(
+    "--rat_guard_height",
+    type=float,
+    default=0.10,
+    help="Rodent-guard plate height in meters when --terrain_preset=rat_guard (e.g. 0.02..0.20).",
 )
 parser.add_argument("--stats_json", type=Path, default=None)
 parser.add_argument("--headless", action="store_true")
@@ -154,14 +161,31 @@ def main(env_cfg, agent_cfg):
                 border_width=0.25,
             ),
         }
+        if args.terrain_preset == "rat_guard":
+            from CtrlLab.tasks.manager_based.g1_task.config.terrain_cfg import (
+                G1RatGuardStepOverTerrainCfg,
+            )
+
+            h = float(args.rat_guard_height)
+            preset_map["rat_guard"] = G1RatGuardStepOverTerrainCfg(
+                proportion=1.0,
+                curriculum_num_rows=2,
+                flat_first_row=False,
+                height_range=(h, h),
+            )
+            tile_size = (10.0, 8.0)
+            h_scale = 0.05
+        else:
+            tile_size = (12.0, 12.0)
+            h_scale = 0.1
         env_cfg.scene.terrain.terrain_type = "generator"
         env_cfg.scene.terrain.max_init_terrain_level = 0
         env_cfg.scene.terrain.terrain_generator = TerrainGeneratorCfg(
-            size=(12.0, 12.0),
+            size=tile_size,
             border_width=10.0,
             num_rows=1,
             num_cols=1,
-            horizontal_scale=0.1,
+            horizontal_scale=h_scale,
             vertical_scale=0.005,
             slope_threshold=0.75,
             use_cache=False,

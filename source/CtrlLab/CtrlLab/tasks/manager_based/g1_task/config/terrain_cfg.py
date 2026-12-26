@@ -144,6 +144,47 @@ G1_RAT_GUARD_TERRAINS_CFG = TerrainGeneratorCfg(
 
 
 @configclass
+class G1RatGuardStepOverTerrainCfg(SubTerrainBaseCfg):
+    """G1 rodent-guard step-over curriculum: 2 cm -> 20 cm in 10 rows (2 cm/level).
+
+    Four 5 cm-thick plates span the full 8 m tile width at 1.6 m spacing along +x
+    on a continuous 10 m flat slab (no end pit). Each plate is centered on the
+    5 cm heightfield/LiDAR grid so both ``height_scanner`` and MID-360S 3D world
+    elevation mapping capture the exact plate height cleanly.
+    """
+
+    function = rat_guard_terrain
+    curriculum_num_rows: int = 10
+    flat_first_row: bool = False
+    thickness: float = 0.05
+    # Row 0 = 2 cm, Row 1 = 4 cm, ..., Row 9 = 20 cm.
+    height_range: tuple[float, float] = (0.02, 0.20)
+    # Four plates spaced 1.60 m apart (~4-5 G1 strides), 1.425 m ahead of spawn
+    # so the head-mounted MID-360S scans Plate 1 cleanly before stepping over it.
+    plate_x: tuple[float, ...] = (2.825, 4.425, 6.025, 7.625)
+    spawn_x: float = 1.40
+    lateral_margin: float = -0.5
+    forward_gap: float = 0.0
+
+
+G1_RAT_GUARD_STEP_OVER_TERRAINS_CFG = TerrainGeneratorCfg(
+    size=(10.0, 8.0),
+    border_width=20.0,
+    num_rows=10,
+    num_cols=8,
+    horizontal_scale=0.05,
+    vertical_scale=0.005,
+    slope_threshold=0.75,
+    use_cache=False,
+    curriculum=True,
+    sub_terrains={
+        "rat_guard_step_over": G1RatGuardStepOverTerrainCfg(proportion=1.0),
+    },
+)
+"""10-level rodent-guard curriculum (2 cm to 20 cm, 4 plates per 10x8 m tile, no pit)."""
+
+
+@configclass
 class G1StraightUpStairsTerrainCfg(SubTerrainBaseCfg):
     """Row 0 is flat. Later rows are a flat start plus a straight flight up."""
 

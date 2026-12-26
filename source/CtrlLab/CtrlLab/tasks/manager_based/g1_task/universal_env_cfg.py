@@ -15,7 +15,10 @@ from isaaclab.utils import configclass
 
 from .assets import G1_FOOT_BODY_NAMES
 from .balanced_env_cfg import RobotBalancedFlatEnvCfg
-from .config.terrain_cfg import G1_BISHE_ROUGH_TERRAINS_CFG
+from .config.terrain_cfg import (
+    G1_BISHE_ROUGH_TERRAINS_CFG,
+    G1_RAT_GUARD_STEP_OVER_TERRAINS_CFG,
+)
 from .mdp import rewards as g1_rewards
 from .mdp import universal_rewards as universal
 from .mdp.curriculums import terrain_levels_lifetime
@@ -247,6 +250,88 @@ class RobotUniversalArmRoughMid360SPlayEnvCfg(RobotUniversalArmRoughMid360SEnvCf
         super().__post_init__()
         self.scene.num_envs = 32
         self.scene.terrain.max_init_terrain_level = 5
+        self.commands.base_velocity.ranges = self.commands.base_velocity.limit_ranges
+        self.commands.base_velocity.debug_vis = False
+        self.curriculum.terrain_levels = None
+        self.curriculum.lin_vel_cmd_levels = None
+        self.curriculum.ang_vel_cmd_levels = None
+        self.curriculum.upper_body_action.params["open_after_steps"] = -1
+        self.curriculum.upper_body_action.params["full_after_steps"] = 0
+        self.observations.policy.enable_corruption = False
+        self.events.push_robot = None
+
+
+@configclass
+class RobotUniversalArmRatGuardMid360SEnvCfg(RobotUniversalArmRoughMid360SEnvCfg):
+    """Rodent-guard (挡鼠板) step-over curriculum: 2 cm -> 20 cm with MID-360S vision.
+
+    Starts at Row 0 (2 cm plates) and promotes +2 cm per curriculum level up to
+    20 cm (Row 9) once the robot walks forward (+x) across >= 3 consecutive plates.
+    """
+
+    def __post_init__(self):
+        super().__post_init__()
+        self.scene.terrain.terrain_type = "generator"
+        self.scene.terrain.terrain_generator = G1_RAT_GUARD_STEP_OVER_TERRAINS_CFG
+        self.scene.terrain.max_init_terrain_level = 0
+        self.scene.robot.init_state.pos = (0.0, 0.0, 0.90)
+
+        # Spawn facing +x toward the plates with gentle yaw/xy randomization.
+        pose = dict(self.events.reset_base.params["pose_range"])
+        pose["x"] = (-0.25, 0.25)
+        pose["y"] = (-0.50, 0.50)
+        pose["yaw"] = (-0.15, 0.15)
+        self.events.reset_base.params["pose_range"] = pose
+
+        # Forward-dominant command box so the policy repeatedly steps over all 4 plates.
+        cmd = self.commands.base_velocity
+        cmd.rel_standing_envs = 0.02
+        cmd.rel_heading_envs = 0.85
+        cmd.heading_command = True
+        cmd.ranges.lin_vel_x = (0.20, 0.70)
+        cmd.ranges.lin_vel_y = (-0.10, 0.10)
+        cmd.ranges.ang_vel_z = (-0.30, 0.30)
+        cmd.ranges.heading = (-0.25, 0.25)
+        cmd.limit_ranges.lin_vel_x = (0.15, 0.80)
+        cmd.limit_ranges.lin_vel_y = (-0.15, 0.15)
+        cmd.limit_ranges.ang_vel_z = (-0.40, 0.40)
+        cmd.limit_ranges.heading = (-0.25, 0.25)
+
+        # Promote only on +x forward progress (4.8 m crosses 3 of the 4 plates).
+        self.curriculum.terrain_levels = CurriculumTermCfg(
+            func=terrain_levels_lifetime,
+            params={
+                "move_up_ratio": 0.90,
+                "move_down_ratio": 0.50,
+                "walk_distance_ratio": 0.48,
+                "forward_only": True,
+                "hold_max_level": True,
+            },
+        )
+
+        # Higher swing clearance + longer forward lookahead so feet lift cleanly
+        # over thin 5 cm x 20 cm plates instead of grazing or landing on the blade.
+        self.rewards.foot_terrain_cost.params.update(
+            margin=0.08,
+            lookahead=0.14,
+            lookahead_steps=4,
+            max_lookahead_dist=0.20,
+            clearance_weight=2.5,
+            support_weight=2.0,
+            edge_weight=1.5,
+            edge_tol=0.030,
+            stance_delay=0.0,
+        )
+
+
+@configclass
+class RobotUniversalArmRatGuardMid360SPlayEnvCfg(RobotUniversalArmRatGuardMid360SEnvCfg):
+    """Evaluation / playback config for the G1 2-20 cm rodent-guard step-over policy."""
+
+    def __post_init__(self):
+        super().__post_init__()
+        self.scene.num_envs = 32
+        self.scene.terrain.max_init_terrain_level = 9
         self.commands.base_velocity.ranges = self.commands.base_velocity.limit_ranges
         self.commands.base_velocity.debug_vis = False
         self.curriculum.terrain_levels = None

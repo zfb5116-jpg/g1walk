@@ -84,14 +84,24 @@ def rat_guard_flat_terrain(difficulty: float, cfg) -> tuple[list[trimesh.Trimesh
 
 
 def rat_guard_terrain(difficulty: float, cfg) -> tuple[list[trimesh.Trimesh], np.ndarray]:
-    """Row 0 is flat. Later rows add plates on the same slab-plus-pit."""
+    """Generate a slab with rodent-guard plates across curriculum difficulty rows.
+
+    When ``cfg.flat_first_row`` is True (legacy default), row 0 is flat and rows
+    ``1..n_rows-1`` ramp linearly across ``cfg.height_range``. When False, rows
+    ``0..n_rows-1`` ramp linearly from ``height_range[0]`` to ``height_range[1]``
+    (e.g., 2 cm -> 20 cm in 2 cm steps over 10 rows).
+    """
     n_rows = max(2, int(getattr(cfg, "curriculum_num_rows", 10)))
+    flat_first = bool(getattr(cfg, "flat_first_row", True))
     d = float(np.clip(difficulty, 0.0, 1.0))
     row = min(n_rows - 1, int(d * n_rows))
-    if row == 0:
+    if flat_first and row == 0:
         return rat_guard_flat_terrain(0.0, cfg)
 
-    t = float(row - 1) / float(max(1, n_rows - 2))
+    if flat_first:
+        t = float(row - 1) / float(max(1, n_rows - 2))
+    else:
+        t = float(row) / float(max(1, n_rows - 1))
     height = float(cfg.height_range[0]) + t * (float(cfg.height_range[1]) - float(cfg.height_range[0]))
     sx, sy = float(cfg.size[0]), float(cfg.size[1])
     gap = float(getattr(cfg, "forward_gap", 0.0))
